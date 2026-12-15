@@ -30,8 +30,8 @@ Software factories and multi-agent coding swarms rely on LLMs to review code gen
 * If the coding agent misinterprets a stale Confluence ADR in Step 1, its reviewer sub-agent—reading the exact same ambiguous prompt—approves the flawed PR in Step 4.
 * Human reviewers are left spending hours auditing massive AI-generated diffs for policy violations, deprecated APIs, and missing edge cases.
 
-### 4. Disconnected Release Governance
-Enterprise **Definition of Done (DoD)** and compliance gates live inside **Jira workflows**, while code changes happen in external agent sandboxes and Git repositories. Today, Jira has **zero deterministic verification** that a pull request actually satisfied the ticket's acceptance criteria and architectural guardrails before an engineer transitions the issue to `Done`.
+### 4. Disconnected Release Governance & Mid-Sprint Drift
+Enterprise **Definition of Done (DoD)** and compliance gates live inside **Jira workflows**, while code changes happen in external agent sandboxes and Git repositories. Today, Jira has **zero deterministic verification** that a pull request actually satisfied the ticket's architectural guardrails before an engineer transitions the issue to `Done`—and if a Tech Lead posts a scope change or architectural override mid-sprint while an agent is already coding, there is no automated mechanism to invalidate stale approvals or catch drift before merge.
 
 ---
 

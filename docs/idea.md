@@ -10,23 +10,28 @@ Aligned with the Codegeist 2026 theme—***"Build with context. Ship with confid
 
 ## Core Architecture: The 3-Step Closed Loop
 
-### 1. Pre-Flight: Context Compiler (`jira:issuePanel`)
-Inside any Jira ticket, an engineer clicks **Compile Context Contract** in the SpecGate Issue Panel:
+### 1. Pre-Flight: Two-Stage Context Compiler & Drift Watcher (`jira:issuePanel` + Forge Triggers)
+Inside any Jira ticket, an engineer clicks **Compile Context Contract** in the SpecGate Issue Panel (or lets `get_context_contract` auto-compile on first access):
 * **Multi-Source Ingestion:** Fetches the ticket’s ADF description, comments, full **Changelog** (timestamps/author history), **Remote Links** (linked Confluence ADRs and runbooks), and **Issue Links** (blocking tickets and linked JSM incidents).
-* **Recency & Authority Resolution:** Resolves rule overrides deterministically using changelog and comment timestamps (e.g., a newer Jira comment explicitly superseding an older Confluence ADR) and surfaces unresolved contradictions directly in the UI *before* coding starts.
-* **Contract Persistence:** Compiles a structured, compact **Context Contract (JSON)**—containing Acceptance Criteria, Architectural Guardrails, Forbidden Patterns, Required File/Test Paths, and Incident Warnings—and stores it natively on the issue via **Jira Entity Properties**.
+* **Two-Stage Compilation (Structured Extraction + Deterministic Resolution):**
+  1. *Extraction & Human Sign-Off:* Parses structured ADF signals (headings, tables, callouts, `FORBID:`/`REQUIRE:` directives, code blocks, and protocol/package patterns) into candidate rules and lets the engineer review, resolve any conflicts, and freeze the contract with a cryptographic `contractHash`.
+  2. *Deterministic Precedence:* Resolves direct rule overrides deterministically using the 4-tier authority and changelog/comment timestamp hierarchy (e.g., a newer Jira comment overriding an older Confluence ADR) and surfaces unresolved contradictions in the UI *before* coding starts.
+* **Clear Contract Split (Guardrails vs. Acceptance Criteria):** Compiles a compact **Context Contract (JSON, <1,500 tokens)** stored in **Jira Entity Properties** with two distinct sections:
+  * **Executable Guardrails (Hard Gate):** Machine-verifiable rules—forbidden imports/APIs, deprecated patterns, required test/migration paths, allowed directory boundaries, and config/security constraints.
+  * **Behavioral Acceptance Criteria (Evidence-Tracked):** Functional requirements that agents map to changed files and test evidence (`ac_evidence`) for reviewer traceability.
+* **Event-Driven Staleness Detection:** Forge product triggers (`avi:jira:updated:issue`, `avi:jira:commented:issue`) watch for mid-sprint edits or new comments. If requirements change after compilation, SpecGate automatically flips the contract to `STALE` or `CONFLICT_PENDING` and **invalidates any prior `PASS` scorecard** until re-verified.
 
-### 2. In-Flight: Agent-Agnostic Control Plane (`rovo:mcp` + `skill.md`)
-Instead of exposing 39 noisy raw read/search tools, SpecGate exposes **3 high-signal MCP tools** via Forge’s `rovo:mcp` module alongside a drop-in open-source **`skill.md`** file:
-1. `get_context_contract(issueKey)` — Delivers the conflict-resolved Context Contract in a single call (under 1,500 tokens), eliminating context bloat and truncation.
-2. `verify_diff_against_contract(issueKey, diff)` — Allows any coding agent to deterministically self-audit its local changes against contract rules before opening a PR.
-3. `flag_context_conflict(issueKey, details)` — Allows an agent to report newly discovered spec ambiguities directly back onto the Jira issue.
+### 2. In-Flight: Agent-Agnostic Control Plane (`rovo:mcp` + Thin `skill.md` Adapter)
+Instead of exposing 39 noisy raw read/search tools, SpecGate exposes **3 high-signal MCP tools** via Forge’s `rovo:mcp` module (`asUser()` permission-scoped, with `app.rovo` metadata) paired with a lightweight, open-source **`skill.md`** client adapter that teaches external agents to call SpecGate instead of raw Jira/Confluence endpoints:
+1. `get_context_contract(issueKey)` — Delivers the conflict-resolved, hash-stamped Context Contract in a single call (under 1,500 tokens), eliminating context bloat and truncation.
+2. `verify_diff_against_contract(issueKey, diff, commitSha, prUrl?, acEvidence?)` — Deterministically audits the agent's unified diff against every executable guardrail, records AC traceability evidence, and binds the resulting scorecard to `commitSha`, `diffHash`, and `contractHash`.
+3. `flag_context_conflict(issueKey, details)` — Allows an agent to report newly discovered spec ambiguities directly back onto the Jira issue, pausing release until resolved.
 
-### 3. Post-Flight: Deterministic PR Gatekeeper (`jira:workflowValidator`)
-When code is ready for review (via MCP agent submission, PR webhook, or direct diff paste inside the Jira Issue Panel):
-* **Deterministic Verification Engine:** Evaluates the unified diff against every explicit rule in the Context Contract—checking forbidden imports/APIs, deprecated patterns, required test file coverage, environment/config constraints, and Acceptance Criteria mappings.
-* **Confidence Scorecard:** Writes a structured **Pass/Fail Confidence Scorecard** with exact line-level violation diagnostics back to the ticket’s Entity Properties and renders it in the Issue Panel.
-* **Workflow Enforcement:** A Forge **`jira:workflowValidator`** reads the Scorecard during status transitions and **blocks moving the ticket to `Done`** if critical contract rules fail.
+### 3. Post-Flight: Deterministic Go PR Gatekeeper (`jira:workflowValidator`)
+When code is ready for review (via MCP agent submission, Go CLI, PR diff fetch, or direct diff paste inside the Jira Issue Panel):
+* **Go Deterministic Verification Engine:** A stateless Go engine (runnable as a signed HTTP worker or local `specgate` CLI) parses unified diffs for hunk-aware added/removed-line checks—evaluating forbidden imports/APIs, regex/config/secret constraints, required file/test paths, and allowed directory blast radius—with full-file AST checks supported when full source files are supplied via the Go CLI/PR fetch. An in-process TypeScript fallback inside Forge ensures zero downtime if the external worker is offline.
+* **Tamper-Evident Confidence Scorecard:** Writes a compact **Pass/Fail Confidence Scorecard** (bounded well under Jira's 32 KB Entity Property limit—never storing raw diffs) containing `verdict`, `commitSha`, `diffHash`, `contractHash`, AC evidence table, and line-level violation diagnostics.
+* **Workflow Enforcement:** A Forge **`jira:workflowValidator`** checks the Entity Properties during status transitions and **blocks moving the ticket to `Done`** if the contract is `STALE`/`CONFLICT_PENDING`, if `scorecard.contractHash` doesn't match the current `contract.contractHash`, or if any critical guardrail failed.
 
 ---
 
@@ -46,9 +51,10 @@ SpecGate does **not** try to be another raw Jira MCP wrapper or another autonomo
   * **Agent-Agnostic:** Governs Claude Code, Cursor, Codex, Devin, and Rovo simultaneously from one Atlassian source of truth.
   * **Hard Release Gate:** Enforces Definition of Done directly inside Jira via `jira:workflowValidator`, not just an advisory Git comment.
 
-### 3. vs. MCP Security & Token Gateways (TrueFoundry, Scalekit, Guardrail Wrappers)
-* **What they do:** Operate at the network/transport layer—enforcing OAuth token scoping, PII redaction, and API rate limits.
-* **How SpecGate differs:** Operates at the **engineering specification and code-verification layer**, ensuring code changes mathematically and structurally obey team architecture decisions.
+### 3. vs. Standalone `skill.md` Prompts & MCP Security Gateways
+* **What a standalone `skill.md` does:** Instructs an agent on how to read raw Jira/Confluence tools and self-check its diff—but still suffers from 20k+ token bloat, probabilistic self-grading, no shared conflict-resolution UI in Jira, no mid-sprint staleness invalidation, and zero ability to block a Jira workflow transition.
+* **What MCP security gateways do (TrueFoundry, Scalekit):** Operate at the network/transport layer—enforcing OAuth scoping, PII redaction, and rate limits.
+* **How SpecGate differs:** Uses `skill.md` purely as a thin client adapter pointing agents to SpecGate's 3 Forge MCP tools, while owning the **compiled engineering contract, deterministic Go verification engine, drift invalidation, and hard Jira workflow gate**.
 
 ### Side-by-Side Comparison
 
