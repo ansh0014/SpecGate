@@ -1,0 +1,118 @@
+services:
+  traefik:
+    image: traefik:v3.2
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - traefik_certs:/letsencrypt
+    networks:
+      - specgate_net
+    deploy:
+      placement:
+        constraints: [node.role == manager]
+      restart_policy:
+        condition: on-failure
+
+  gateway:
+    image: ${REGISTRY}/specgate-gateway:${TAG:-latest}
+    environment:
+      PORT: "8080"
+      VERIFIER_URL: "http://verifier:8081"
+      COMPILER_URL: "http://compiler:8082"
+    secrets:
+      - specgate_hmac_secret
+    networks:
+      - specgate_net
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.gateway.rule=Host(`${API_DOMAIN}`)"
+        - "traefik.http.routers.gateway.entrypoints=websecure"
+        - "traefik.http.routers.gateway.tls.certresolver=le"
+        - "traefik.http.services.gateway.loadbalancer.server.port=8080"
+
+  verifier:
+    image: ${REGISTRY}/specgate-verifier:${TAG:-latest}
+    environment:
+      PORT: "8081"
+    secrets:
+      - postgres_dsn
+    networks:
+      - specgate_net
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+      restart_policy:
+        condition: on-failure
+
+  compiler:
+    image: ${REGISTRY}/specgate-compiler:${TAG:-latest}
+    environment:
+      PORT: "8082"
+    secrets:
+      - postgres_dsn
+      - embedding_api_key
+    networks:
+      - specgate_net
+    deploy:
+      replicas: 1
+      update_config:
+        parallelism: 1
+        delay: 10s
+      restart_policy:
+        condition: on-failure
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: specgate
+      POSTGRES_USER: specgate
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - specgate_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U specgate -d specgate"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      placement:
+        constraints: [node.role == manager]
+      restart_policy:
+        condition: on-failure
+
+networks:
+  specgate_net:
+    driver: overlay
+    attachable: true
+
+volumes:
+  pg_data:
+  traefik_certs:
+
+secrets:
+  specgate_hmac_secret:
+    external: true
+  postgres_password:
+    external: true
+  postgres_dsn:
+    external: true
+  embedding_api_key:
+    external: true

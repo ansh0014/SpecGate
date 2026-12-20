@@ -1,0 +1,10 @@
+{
+  "errors": {
+    "INVALID_REQUEST": "The request body is invalid.",
+    "CONTRACT_NOT_READY": "The contract must be READY before verification.",
+    "CONFLICT_PENDING": "A specification conflict needs human resolution.",
+    "CONTRACT_STALE": "The Atlassian sources changed after compilation.",
+    "VERIFICATION_FAILED": "A critical guardrail failed.",
+    "UPSTREAM_UNAVAILABLE": "A backend service is unavailable."
+  }
+}

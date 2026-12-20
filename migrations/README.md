@@ -1,75 +1,15 @@
-# `migrations/` — PostgreSQL & `pgvector` Schema Migrations
+# PostgreSQL and pgvector migrations
 
-## What This Folder Does
-Holds ordered, reversible SQL migrations for SpecGate's PostgreSQL 16 + `pgvector` database (run via `golang-migrate` or `deploy/scripts/migrate.sh`):
-- `001_vec.{up,down}.sql` — Enables `pgvector` (`vector`) and `pgcrypto` extensions.
-- `002_spec.{up,down}.sql` — Creates `contracts`, `scorecards`, and `conflicts` audit tables.
-- `003_mem.{up,down}.sql` — Creates `memory_chunks` with a `vector(1536)` embedding column and an **HNSW** cosine-similarity index for long-term architectural memory.
+Run the `up` files in numeric order against the SpecGate database. Run the `down` files in reverse order only when intentionally removing SpecGate data. These files define the PostgreSQL audit and long-term memory store; Forge keeps the current contract, scorecard, and conflict state in Jira issue entity properties for the workflow validator.
 
----
+| Migration | Database objects |
+|---|---|
+| `001_vec` | Enables `vector` and `pgcrypto`. The down migration removes `vector` after the memory table has been dropped; it leaves `pgcrypto` available to other database users. |
+| `002_spec` | `contracts`, `scorecards`, and `conflicts`, scoped by `tenant_id` and `issue_key`. The full contract, scorecard, or conflict record is stored in `payload`; columns needed for lookup and audit are also exposed directly. |
+| `003_mem` | `memory_chunks` with `vector(1536)` embeddings, cosine HNSW search, and a unique `(tenant_id, source_type, source_ref, chunk_index)` key for chunk upserts. |
 
-## Boilerplate
+`contracts` records `contract_hash`, the fingerprint of the Atlassian sources used to compile it, status, and compilation time. `scorecards` records the contract and diff hashes, commit SHA, optional PR URL, verdict, engine, counts, and verification time. `conflicts` records open and resolved contradictions. Keep the full `payload` synchronized with these indexed columns in repository code.
 
-### `001_vec.up.sql` / `001_vec.down.sql`
-```sql
--- 001_vec.up.sql
-CREATE EXTENSION IF NOT EXISTS vector;
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+The latest contract or scorecard for an issue is selected by `created_at DESC, id DESC`. On drift, the application must mark the current contract `STALE` and invalidate the current passing scorecard in Jira; PostgreSQL retains the audit history. A passing scorecard must be checked against the current contract hash and current commit before it can authorize a transition.
 
--- 001_vec.down.sql
-DROP EXTENSION IF EXISTS vector;
-```
-
-### `002_spec.up.sql` / `002_spec.down.sql`
-```sql
--- 002_spec.up.sql
-CREATE TABLE IF NOT EXISTS contracts (
-    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id     TEXT NOT NULL,
-    issue_key     TEXT NOT NULL,
-    contract_hash TEXT NOT NULL,
-    status        TEXT NOT NULL CHECK (status IN ('READY', 'STALE', 'CONFLICT_PENDING')),
-    payload       JSONB NOT NULL,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_contracts_issue ON contracts (tenant_id, issue_key, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS scorecards (
-    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id         TEXT NOT NULL,
-    issue_key         TEXT NOT NULL,
-    contract_hash     TEXT NOT NULL,
-    commit_sha        TEXT NOT NULL,
-    diff_hash         TEXT NOT NULL,
-    verdict           TEXT NOT NULL CHECK (verdict IN ('PASS', 'FAIL', 'INVALIDATED')),
-    engine            TEXT NOT NULL,
-    payload           JSONB NOT NULL,
-    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_scorecards_issue ON scorecards (tenant_id, issue_key, created_at DESC);
-
--- 002_spec.down.sql
-DROP TABLE IF EXISTS scorecards;
-DROP TABLE IF EXISTS contracts;
-```
-
-### `003_mem.up.sql` / `003_mem.down.sql`
-```sql
--- 003_mem.up.sql
-CREATE TABLE IF NOT EXISTS memory_chunks (
-    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id   TEXT NOT NULL,
-    source_type TEXT NOT NULL CHECK (source_type IN ('ADR', 'INCIDENT', 'JIRA_COMMENT', 'VIOLATION')),
-    source_ref  TEXT NOT NULL,
-    content     TEXT NOT NULL,
-    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
-    embedding   vector(1536) NOT NULL,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_memory_tenant ON memory_chunks (tenant_id, source_type);
-CREATE INDEX IF NOT EXISTS idx_memory_hnsw ON memory_chunks USING hnsw (embedding vector_cosine_ops);
-
--- 003_mem.down.sql
-DROP TABLE IF EXISTS memory_chunks;
-```
+The embedding dimension is fixed at 1536. The embedding provider and model must produce vectors of that dimension. Use `ON CONFLICT ON CONSTRAINT memory_chunk_identity DO UPDATE` when re-indexing a source chunk.

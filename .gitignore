@@ -1,0 +1,8 @@
+node_modules/
+.npmcache/
+.gocache/
+.gomodcache/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env

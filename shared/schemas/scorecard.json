@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConfidenceScorecard",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issueKey", "verdict", "contractHash", "commitSha", "diffHash", "engine", "rulesEvaluated", "criticalFailures", "warnings", "violations", "acEvidence", "verifiedAt"],
+  "properties": {
+    "issueKey": { "type": "string", "minLength": 1 },
+    "verdict": { "enum": ["PASS", "FAIL", "INVALIDATED"] },
+    "contractHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "commitSha": { "type": "string", "minLength": 1 },
+    "prUrl": { "type": "string", "format": "uri" },
+    "diffHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "engine": { "enum": ["go-verifier", "forge-fallback"] },
+    "rulesEvaluated": { "type": "integer", "minimum": 0 },
+    "criticalFailures": { "type": "integer", "minimum": 0 },
+    "warnings": { "type": "integer", "minimum": 0 },
+    "violations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ruleId", "severity", "file", "message"],
+        "properties": {
+          "ruleId": { "type": "string" },
+          "severity": { "enum": ["CRITICAL", "WARNING"] },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "acEvidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["criterionId", "evidence"],
+        "properties": {
+          "criterionId": { "type": "string" },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "verifiedAt": { "type": "string", "format": "date-time" }
+  }
+}

@@ -9,7 +9,7 @@ SpecGate uses a decoupled two-plane architecture that separates **Atlassian gove
 
 ### Core Design Principles
 
-* **Zero External Database:** All compiled Context Contracts, conflict flags, and Confidence Scorecards are stored directly on the Jira issue via **Jira Entity Properties** (strictly bounded under Jira's 32 KB per-property limit; raw diffs are never persisted), keeping state portable, tenant-isolated, and queryable via JQL.
+* **Jira Operational State + PostgreSQL Audit and Memory:** The current Context Contract, conflict flags, and Confidence Scorecard are stored on the Jira issue via **Jira Entity Properties** (strictly bounded under Jira's 32 KB per-property limit; raw diffs are never persisted) so the workflow validator can read them. PostgreSQL stores audit records and `pgvector` long-term memory, scoped by tenant.
 * **Two-Stage Compilation (Structured Extraction + Deterministic Resolution):** Candidate rules are extracted from structured ADF blocks, explicit directives (`FORBID:`, `REQUIRE:`), and domain/protocol patterns with human review/freeze in the Issue Panel; once structured, rule precedence (4-tier authority + Changelog timestamps) and diff verification are 100% deterministic.
 * **Cryptographic Freshness & Anti-Spoofing:** Every Context Contract carries a SHA-256 `contractHash`, and every Confidence Scorecard binds `contractHash`, `diffHash`, `commitSha`, and optional `prUrl`. Mid-sprint ticket edits automatically mark contracts `STALE` and invalidate old `PASS` scorecards.
 * **Token-Lean MCP Surface:** Exposes 3 high-signal MCP tools via `rovo:mcp` rather than 30+ raw read endpoints, keeping every Context Contract payload under 1,500 tokens.
@@ -147,7 +147,7 @@ sequenceDiagram
 ## 4. State Persistence & Security Boundaries
 
 ### Jira Entity Property Keys (32 KB Budget Per Property)
-All persistent state is scoped per Jira issue via `/rest/api/3/issue/{issueKey}/properties/{propertyKey}`. Raw diffs are **never** stored in Entity Properties; violation diagnostics are capped and summarized to stay well under Jira's 32 KB per-property ceiling:
+The current workflow state is scoped per Jira issue via `/rest/api/3/issue/{issueKey}/properties/{propertyKey}`. PostgreSQL retains audit records and long-term memory. Raw diffs are **never** stored in Entity Properties; violation diagnostics are capped and summarized to stay well under Jira's 32 KB per-property ceiling:
 
 * `specgate.contract`: Stores the compiled Context Contract JSON (split into `guardrails[]` and `acceptanceCriteria[]`), SHA-256 `contractHash`, source fingerprint, timestamp, and resolution status (`READY`, `STALE`, or `CONFLICT_PENDING`).
 * `specgate.scorecard`: Stores the latest deterministic audit result (`PASS`, `FAIL`, or `INVALIDATED`), `contractHash` at verification time, `commitSha`, `prUrl` (optional), diff SHA-256 `diffHash`, AC traceability `acEvidence[]`, evaluated rule counts, and capped line-level violation diagnostics.
