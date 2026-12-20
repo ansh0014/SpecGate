@@ -1,75 +1,73 @@
-# Idea: SpecGate — Context Compiler & Deterministic PR Gatekeeper
+# Idea: SpecGate — An Agent Harness for Engineering Specs & Deterministic Verification
 
-## Overview
+## Vision
 
-**SpecGate** is an Atlassian Forge application that acts as the **pre-flight context compiler and post-flight deterministic PR gatekeeper** between Atlassian (Jira + Confluence) and AI coding harnesses (Claude Code, Cursor, Codex, Devin, and Rovo).
+Inspired by local-first, structured agent harnesses (such as LearnHarness's closed-loop model for learning), **SpecGate** is an open-source **Agent Harness for building and shipping software with AI coding agents**.
 
-Aligned with the Codegeist 2026 theme—***"Build with context. Ship with confidence."***—SpecGate turns scattered, contradictory Atlassian records into a binding, token-lean **Context Contract** before a single line of code is written, and deterministically audits code diffs against that contract before a Jira ticket can close.
-
----
-
-## Core Architecture: The 3-Step Closed Loop
-
-### 1. Pre-Flight: Two-Stage Context Compiler & Drift Watcher (`jira:issuePanel` + Forge Triggers)
-Inside any Jira ticket, an engineer clicks **Compile Context Contract** in the SpecGate Issue Panel (or lets `get_context_contract` auto-compile on first access):
-* **Multi-Source Ingestion:** Fetches the ticket’s ADF description, comments, full **Changelog** (timestamps/author history), **Remote Links** (linked Confluence ADRs and runbooks), and **Issue Links** (blocking tickets and linked JSM incidents).
-* **Two-Stage Compilation (Structured Extraction + Deterministic Resolution):**
-  1. *Extraction & Human Sign-Off:* Parses structured ADF signals (headings, tables, callouts, `FORBID:`/`REQUIRE:` directives, code blocks, and protocol/package patterns) into candidate rules and lets the engineer review, resolve any conflicts, and freeze the contract with a cryptographic `contractHash`.
-  2. *Deterministic Precedence:* Resolves direct rule overrides deterministically using the 4-tier authority and changelog/comment timestamp hierarchy (e.g., a newer Jira comment overriding an older Confluence ADR) and surfaces unresolved contradictions in the UI *before* coding starts.
-* **Clear Contract Split (Guardrails vs. Acceptance Criteria):** Compiles a compact **Context Contract (JSON, <1,500 tokens)** stored in **Jira Entity Properties** with two distinct sections:
-  * **Executable Guardrails (Hard Gate):** Machine-verifiable rules—forbidden imports/APIs, deprecated patterns, required test/migration paths, allowed directory boundaries, and config/security constraints.
-  * **Behavioral Acceptance Criteria (Evidence-Tracked):** Functional requirements that agents map to changed files and test evidence (`ac_evidence`) for reviewer traceability.
-* **Event-Driven Staleness Detection:** Forge product triggers (`avi:jira:updated:issue`, `avi:jira:commented:issue`) watch for mid-sprint edits or new comments. If requirements change after compilation, SpecGate automatically flips the contract to `STALE` or `CONFLICT_PENDING` and **invalidates any prior `PASS` scorecard** until re-verified.
-
-### 2. In-Flight: Agent-Agnostic Control Plane (`rovo:mcp` + Thin `skill.md` Adapter)
-Instead of exposing 39 noisy raw read/search tools, SpecGate exposes **3 high-signal MCP tools** via Forge’s `rovo:mcp` module (`asUser()` permission-scoped, with `app.rovo` metadata) paired with a lightweight, open-source **`skill.md`** client adapter that teaches external agents to call SpecGate instead of raw Jira/Confluence endpoints:
-1. `get_context_contract(issueKey)` — Delivers the conflict-resolved, hash-stamped Context Contract in a single call (under 1,500 tokens), eliminating context bloat and truncation.
-2. `verify_diff_against_contract(issueKey, diff, commitSha, prUrl?, acEvidence?)` — Deterministically audits the agent's unified diff against every executable guardrail, records AC traceability evidence, and binds the resulting scorecard to `commitSha`, `diffHash`, and `contractHash`.
-3. `flag_context_conflict(issueKey, details)` — Allows an agent to report newly discovered spec ambiguities directly back onto the Jira issue, pausing release until resolved.
-
-### 3. Post-Flight: Deterministic Go PR Gatekeeper (`jira:workflowValidator`)
-When code is ready for review (via MCP agent submission, Go CLI, PR diff fetch, or direct diff paste inside the Jira Issue Panel):
-* **Go Deterministic Verification Engine:** A stateless Go engine (runnable as a signed HTTP worker or local `specgate` CLI) parses unified diffs for hunk-aware added/removed-line checks—evaluating forbidden imports/APIs, regex/config/secret constraints, required file/test paths, and allowed directory blast radius—with full-file AST checks supported when full source files are supplied via the Go CLI/PR fetch. An in-process TypeScript fallback inside Forge ensures zero downtime if the external worker is offline.
-* **Tamper-Evident Confidence Scorecard:** Writes a compact **Pass/Fail Confidence Scorecard** (bounded well under Jira's 32 KB Entity Property limit—never storing raw diffs) containing `verdict`, `commitSha`, `diffHash`, `contractHash`, AC evidence table, and line-level violation diagnostics.
-* **Workflow Enforcement:** A Forge **`jira:workflowValidator`** checks the Entity Properties during status transitions and **blocks moving the ticket to `Done`** if the contract is `STALE`/`CONFLICT_PENDING`, if `scorecard.contractHash` doesn't match the current `contract.contractHash`, or if any critical guardrail failed.
+Instead of relying on long prompts, static `.cursorrules` files, or an LLM grading its own homework, SpecGate wraps your everyday coding workflow in a tight, repeatable **4-stage control loop**—so you focus on building features while SpecGate manages your specs, long-term engineering memory, worktree isolation, and deterministic diff verification.
 
 ---
 
-## How SpecGate Is Fundamentally Different
+## The 4-Stage SpecGate Loop
 
-SpecGate does **not** try to be another raw Jira MCP wrapper or another autonomous coding agent. It sits in the missing governance layer between them.
+### 1. Compile & Resolve (`Specs → Context Contract`)
+Before an agent edits a single file, SpecGate ingests your task's sources (repo Markdown specs, ADRs, issues, and explicit overrides):
+* **Conflict Detection:** Detects when two documents contradict each other (e.g., an older ADR vs. a newer task spec) and surfaces the conflict upfront for a human decision instead of letting the agent guess.
+* **Two-Part Context Contract:** Produces a compact, hash-stamped contract split cleanly into:
+  * **Executable Guardrails (Hard Gate):** Machine-verifiable rules—forbidden imports/libraries, forbidden patterns/placeholders, config/secret rules, required file/test paths, and allowed directory boundaries.
+  * **Behavioral Acceptance Criteria (Traceability):** Functional goals mapped to changed files and test evidence.
 
-### 1. vs. Official Atlassian MCP & Open-Source Jira MCP Servers
-* **What they do:** Pipe raw, unranked Jira JSON and Confluence markup into the LLM across 30+ granular tools. If a Jira comment contradicts an older Confluence ADR, both are returned with equal weight.
-* **How SpecGate differs:** SpecGate **compiles, deduplicates, and conflict-resolves** Atlassian context upfront, flags human decisions when rules collide, and serves a single deterministic contract under 1,500 tokens.
+### 2. Remember & Recall (`Hybrid Spec Graph + Long-Term Memory`)
+SpecGate maintains persistent, cross-session engineering memory that grows smarter the longer you use it:
+* **Explicit Spec Graph:** Tracks exact relationships (`SUPERSEDES`, `APPLIES_TO`, `BLOCKS`, `DEPENDS_ON`) so overrides and module-specific rules resolve deterministically.
+* **Semantic Memory Recall:** Recalls relevant past bug postmortems and architectural lessons automatically whenever you start a new task touching a similar area—stopping déjà vu bugs before they happen.
 
-### 2. vs. Software Factories & Autonomous Coding Agents (Devin, Rovo Dev, Coding Swarms)
-* **What they do:** Focus on **repo-centric code execution**—spawning agents to write code, run unit tests, and open PRs. When they review their own output, an LLM grades code generated by an LLM (*probabilistic self-grading*). They are also locked to a single vendor runtime.
-* **How SpecGate differs:**
-  * **System-of-Record-Centric:** Models Jira as a state machine with Changelog history, JSM incident links, and workflow validators.
-  * **Deterministic Verification:** Replaces "the AI says it looks good" with deterministic rule and diff checks tied to explicit contract constraints.
-  * **Agent-Agnostic:** Governs Claude Code, Cursor, Codex, Devin, and Rovo simultaneously from one Atlassian source of truth.
-  * **Hard Release Gate:** Enforces Definition of Done directly inside Jira via `jira:workflowValidator`, not just an advisory Git comment.
+### 3. Isolate & Constrain (`git worktree` + Thin Agent Interface)
+* **Worktree Isolation:** Each agent task runs in its own isolated `git worktree` and feature branch—preventing file collisions across parallel agents, guaranteeing a clean `git diff main...HEAD`, and allowing instant zero-risk rollback if a run goes off the rails.
+* **Token-Lean Agent Surface:** Hands the agent only the resolved Context Contract + recalled memory (3 high-signal actions: get contract, verify diff, flag conflict) instead of dumping 20 raw docs into the chat.
 
-### 3. vs. Standalone `skill.md` Prompts & MCP Security Gateways
-* **What a standalone `skill.md` does:** Instructs an agent on how to read raw Jira/Confluence tools and self-check its diff—but still suffers from 20k+ token bloat, probabilistic self-grading, no shared conflict-resolution UI in Jira, no mid-sprint staleness invalidation, and zero ability to block a Jira workflow transition.
-* **What MCP security gateways do (TrueFoundry, Scalekit):** Operate at the network/transport layer—enforcing OAuth scoping, PII redaction, and rate limits.
-* **How SpecGate differs:** Uses `skill.md` purely as a thin client adapter pointing agents to SpecGate's 3 Forge MCP tools, while owning the **compiled engineering contract, deterministic Go verification engine, drift invalidation, and hard Jira workflow gate**.
-
-### Side-by-Side Comparison
-
-| Dimension | Raw Jira/Confluence MCP | Software Factories (Devin / Rovo Dev) | SpecGate |
-|---|---|---|---|
-| **Primary Role** | Raw data transport | Autonomous code generation | Context compilation & PR governance |
-| **Contradiction Handling** | None (dumps conflicting docs) | None (agent guesses) | Deterministic recency resolution + upfront conflict flags |
-| **Token Footprint** | High (20–40 tool calls, 25k+ tokens) | High (repo + raw ticket dumps) | Minimal (1 MCP call, under 1,500 tokens) |
-| **Verification Method** | None (one-way read pipe) | Probabilistic (LLM reviews LLM) | Deterministic diff & rule audit |
-| **Agent Lock-In** | Client-agnostic | Single proprietary agent | **Agent-agnostic** (Claude Code, Cursor, Codex, Devin, Rovo) |
-| **Jira Enforcement** | None | Posts links/comments | Hard **`jira:workflowValidator`** gate on `Done` |
+### 4. Verify & Gate (`Deterministic Confidence Scorecard`)
+When the agent finishes coding, SpecGate deterministically audits the diff against every executable guardrail:
+* **Line-Level Confidence Scorecard:** Outputs `PASS` or `FAIL` with exact `file:line` violations, bound to the commit SHA, diff hash, and contract hash.
+* **Drift Protection:** If a spec changes mid-task, prior `PASS` scorecards are automatically invalidated until re-verified against the updated contract.
+* **Hard Release Gate:** Blocks merging/pushing (via local CLI / `git pre-push` hook / CI PR gate, plus optional external tracker integrations) whenever `CRITICAL` guardrails fail.
 
 ---
 
-## Codegeist 2026 Track Alignment
+## Concrete Daily-Life Use Cases
 
-* **Primary Category — Apps for Software Teams:** Gives engineering teams conflict-resolved context upfront and deterministic PR confidence before shipping.
-* **Bonus Track — Best App with Atlassian MCP:** Exposes high-signal governance tools via Forge `rovo:mcp` paired with an open-source `skill.md` for third-party coding harnesses.
+### Use Case 1: Solo Dev + AI Coding Agents (Daily Guardrails)
+* **Situation:** You are building a multi-folder project over several weeks with Cursor / Claude Code. Your repo has rules like *"no hardcoded secrets"*, *"no `TODO`/placeholder stubs"*, *"only edit `services/auth/` for this task"*, and *"every handler needs a test."*
+* **With SpecGate:** You start the task in an isolated `git worktree`, the agent reads the compiled contract, and before you commit or push, SpecGate audits the diff in milliseconds and catches any violation with exact `file:line` diagnostics.
+
+### Use Case 2: Stopping Repeat Bugs Across Chats (Long-Term Memory)
+* **Situation:** Last month you spent hours fixing a subtle reverse-proxy rate-limiting bug. Today you open a fresh AI chat to build a new service.
+* **With SpecGate:** You saved that lesson once (`remember`). When you compile a contract for the new service, SpecGate automatically recalls that exact postmortem and attaches it as a guardrail/warning so neither you nor the agent repeats the mistake.
+
+### Use Case 3: Clean PR Gate & Visual Dashboard
+* **Situation:** You (or a contributor) open a Pull Request, or you want to inspect all active contracts, conflicts, scorecards, and stored lessons in one place.
+* **With SpecGate:** CI runs the deterministic verifier on the PR diff to block bad merges, while your personal Web Dashboard lets you inspect contracts, resolve conflicts, test diffs in a live playground, and search your long-term engineering memory.
+
+---
+
+## How SpecGate Differs From Existing Tools
+
+| Dimension | Static Prompt (`CLAUDE.md`) | Code Linters | AI PR Reviewers | **SpecGate** |
+|---|---|---|---|---|
+| **Contradiction Detection** | None | None | Probabilistic | **Upfront conflict detection & override resolution** |
+| **Long-Term Memory** | Manual edits only | None | None | **Hybrid Spec Graph + semantic postmortem recall** |
+| **Agent Isolation** | None | None | None | **`git worktree` per-task isolation & clean diffs** |
+| **Verification** | Agent self-checks | Syntax/style only | LLM grades LLM | **Deterministic guardrail & diff audit** |
+| **Enforcement** | Advisory prompt | Style checks | PR comment | **Hard pre-push / CI / workflow gate** |
+
+---
+
+## Project Plan (High-Level Phases)
+
+> **Note:** Technical stack, storage, and deployment details will be discussed and finalized separately in [system.md](file:///d:/Project-l/SpecGate/docs/system.md) before locking implementation.
+
+1. **Phase 1 — Product & Architecture Alignment:** Finalize problem statement, core 4-stage harness workflow, and discuss/lock technical design in `docs/system.md`.
+2. **Phase 2 — Core Harness Loop (Compile + Verify + Worktree CLI):** End-to-end local loop from repo specs → Context Contract → isolated `git worktree` → deterministic `PASS`/`FAIL` scorecard.
+3. **Phase 3 — Hybrid Long-Term Memory (Spec Graph + Semantic Recall):** Persist lessons, ADRs, and override edges so future contracts automatically recall relevant constraints.
+4. **Phase 4 — Agent Integration & Visual Dashboard:** Connect coding agents cleanly (local MCP / thin skill adapter) and build the personal Web Dashboard (`frontend/`) for contracts, conflicts, diff playground, and memory search.
+5. **Phase 5 — Automated Gates & Deployment:** Add `git pre-push` / GitHub Action PR gating and production deployment packaging.
