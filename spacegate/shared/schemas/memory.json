@@ -6,7 +6,7 @@
   "required": ["tenantId", "sourceType", "sourceRef", "chunkIndex", "content", "metadata"],
   "properties": {
     "tenantId": { "type": "string", "minLength": 1 },
-    "sourceType": { "enum": ["ADR", "INCIDENT", "JIRA_COMMENT", "VIOLATION"] },
+    "sourceType": { "enum": ["ADR", "INCIDENT", "LESSON", "VIOLATION"] },
     "sourceRef": { "type": "string", "minLength": 1 },
     "chunkIndex": { "type": "integer", "minimum": 0 },
     "content": { "type": "string", "minLength": 1 },

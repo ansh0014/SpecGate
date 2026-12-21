@@ -2,7 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SourceType = Literal["ADR", "INCIDENT", "JIRA_COMMENT", "VIOLATION"]
+SourceType = Literal["ADR", "INCIDENT", "LESSON", "VIOLATION"]
 
 
 class MemorySource(BaseModel):

@@ -11,7 +11,7 @@
     "commitSha": { "type": "string", "minLength": 1 },
     "prUrl": { "type": "string", "format": "uri" },
     "diffHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "engine": { "enum": ["go-verifier", "forge-fallback"] },
+    "engine": { "enum": ["go-verifier", "cli-local"] },
     "rulesEvaluated": { "type": "integer", "minimum": 0 },
     "criticalFailures": { "type": "integer", "minimum": 0 },
     "warnings": { "type": "integer", "minimum": 0 },

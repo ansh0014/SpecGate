@@ -10,7 +10,7 @@ class MemoryTypeTests(unittest.TestCase):
         src = MemorySource(
             tenantId="tenant-1",
             sourceType="ADR",
-            sourceRef="confluence:page:101",
+            sourceRef="docs/adr/001.md",
             content="All services must use REST instead of gRPC.",
         )
         self.assertEqual(src.tenant_id, "tenant-1")

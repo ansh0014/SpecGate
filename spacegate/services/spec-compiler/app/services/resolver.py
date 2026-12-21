@@ -4,7 +4,10 @@ import re
 from dataclasses import dataclass
 
 from app.types.contract import AcceptanceCriterion, GuardrailRule, Source
-from app.services.adf import extract_text
+
+
+def _as_text(content: str | dict) -> str:
+    return content if isinstance(content, str) else json.dumps(content, sort_keys=True)
 
 
 RULE = re.compile(r"^(FORBID_IMPORT|FORBID_PATTERN|REQUIRE_PATH|REQUIRE_TEST|ALLOWED_DIRS|FORBID_CONFIG):\s*(.+)$", re.I)
@@ -22,7 +25,7 @@ def extract(sources: list[Source]) -> Extraction:
     """Accept only explicit directives as executable constraints."""
     ordered = sorted(sources, key=lambda s: (s.tier, -s.updated_at.timestamp(), s.ref))
     normalized = [
-        {"ref": s.ref, "tier": s.tier, "updatedAt": s.updated_at.isoformat(), "content": extract_text(s.content)}
+        {"ref": s.ref, "tier": s.tier, "updatedAt": s.updated_at.isoformat(), "content": _as_text(s.content)}
         for s in ordered
     ]
     raw = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -32,7 +35,7 @@ def extract(sources: list[Source]) -> Extraction:
     seen_rules: set[tuple[str, str]] = set()
     seen_criteria: set[str] = set()
     for source in ordered:
-        for line in extract_text(source.content).splitlines():
+        for line in _as_text(source.content).splitlines():
             line = line.strip()
             match = RULE.match(line)
             if match:

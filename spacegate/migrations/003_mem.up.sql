@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS memory_chunks (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   TEXT NOT NULL,
-    source_type TEXT NOT NULL CHECK (source_type IN ('ADR', 'INCIDENT', 'JIRA_COMMENT', 'VIOLATION')),
+    source_type TEXT NOT NULL CHECK (source_type IN ('ADR', 'INCIDENT', 'LESSON', 'VIOLATION')),
     source_ref  TEXT NOT NULL,
     chunk_index INTEGER NOT NULL CHECK (chunk_index >= 0),
     content     TEXT NOT NULL,

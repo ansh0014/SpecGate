@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS scorecards (
     diff_hash     TEXT NOT NULL,
     pr_url        TEXT,
     verdict       TEXT NOT NULL CHECK (verdict IN ('PASS', 'FAIL', 'INVALIDATED')),
-    engine        TEXT NOT NULL CHECK (engine IN ('go-verifier', 'forge-fallback')),
+    engine        TEXT NOT NULL CHECK (engine IN ('go-verifier', 'cli-local')),
     rules_evaluated  INTEGER NOT NULL DEFAULT 0 CHECK (rules_evaluated >= 0),
     critical_failures INTEGER NOT NULL DEFAULT 0 CHECK (critical_failures >= 0),
     warnings      INTEGER NOT NULL DEFAULT 0 CHECK (warnings >= 0),
