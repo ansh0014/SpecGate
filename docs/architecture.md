@@ -1,52 +1,57 @@
-# Architecture: SpecGate
+# Architecture: SpecGate (Dual-Tier Sidecar)
 
-## 1. Architectural Philosophy
+## 1. Architectural Philosophy (Architecture 2 — Dual-Tier)
 
-SpecGate is a **Spec Compiler, Hybrid Engineering Memory Engine, and Deterministic Verification Sidecar** designed to work *beside* existing AI coding harnesses (Cursor, Claude Code, Codex, Antigravity)—never to replace them.
+SpecGate is a **Spec Compiler, Hybrid Engineering Memory Engine, and Deterministic Verification Sidecar** for existing AI coding harnesses (Cursor, Claude Code, Codex, Antigravity). It never runs an LLM coding loop itself.
 
-### Core Architectural Principles
-1. **Sidecar, Not a Coding Harness:** SpecGate never runs an LLM coding loop or edits your source files. It governs the *inputs* (conflict-resolved Context Contracts + recalled engineering memory) and *outputs* (deterministic `PASS`/`FAIL` diff verification).
-2. **Local-First Fast Path + Centralized Memory Plane:**
-   * The **Go CLI (`specgate`)** can verify `git diff` locally in `<20ms` against a cached `.specgate/contract.json` with zero network dependency.
-   * The **Docker Swarm Backend** provides centralized compilation, cross-session **Hybrid Memory (Spec Graph + `pgvector`)**, conflict tracking, audit scorecards, and the **Web Dashboard (`frontend/`)**.
-3. **Deterministic Core, Minimal Probabilistic Surface:** Only embedding generation for semantic recall calls an external AI API. Conflict precedence, Spec Graph traversal, unified diff parsing, AST analysis, and release gating are **100% deterministic**.
-4. **Single-Database Simplicity:** One **PostgreSQL 16 + `pgvector`** instance holds relational state, the explicit Spec Graph (`spec_nodes`/`spec_edges`), and vector embeddings (`memory_chunks` HNSW)—avoiding separate graph or vector database infrastructure.
+It uses a **Dual-Tier Architecture** that combines **zero-latency local developer UX** with a **distributed multi-repo cloud backend**:
+
+1. **Tier 1 — Local-First Engine (Go Binary + Embedded SQLite):**
+   * A single Go binary (`specgate`) runs on the developer's machine and in CI.
+   * Uses a local **SQLite (WAL + FTS5)** database (`.specgate/local.db`) to cache compiled Context Contracts, active Spec Graph rules, time-bounded exceptions, and `git worktree` task state.
+   * Executes hunk-aware diff verification, Go AST checks, policy-tamper checks (`--trusted-base origin/main`), and local `stdio` MCP (`specgate mcp`) in **`<20ms` offline**.
+2. **Tier 2 — Distributed Cloud Backend (DigitalOcean Docker Swarm + PostgreSQL 16 / `pgvector`):**
+   * `Traefik v3` → **Go API Gateway (`gateway/`)** → **Go Verifier (`services/verifier/`)** + **Python Compiler & Memory (`services/compiler/`)** → **PostgreSQL 16 + `pgvector`**.
+   * Provides centralized multi-repo sync, explicit **Spec Graph** (`spec_nodes`/`spec_edges`), **`pgvector` HNSW** semantic memory recall, immutable scorecard audit trails, and the **Web Dashboard (`frontend/`)**.
+3. **Strict Deterministic vs. Advisory Boundary:**
+   * **Hard Gates (100% Deterministic):** Repo `.specgate/` rules + Spec Graph overrides (`SUPERSEDES`, `APPLIES_TO`, `BLOCKS`) + active time-bounded exceptions (`expires_at`) + policy-tamper checks + pluggable test/checker exit codes.
+   * **Advisory Hints (Probabilistic):** `pgvector` semantic recall returns clearly labeled **`[ADVISORY]`** past bug postmortems—never silently breaking a build on fuzzy vector similarity.
 
 ---
 
-## 2. End-to-End System Architecture (Left-to-Right)
+## 2. End-to-End Dual-Tier Architecture (Left-to-Right)
 
 ```mermaid
 flowchart LR
-    subgraph Clients ["1. Developer & CI Layer"]
+    subgraph Local ["Tier 1: Local Machine / CI (Offline-Capable)"]
         Harness["AI Coding Harness\n(Cursor / Claude Code / Codex)"]
-        MCP["Local MCP Adapter\n(3 Tools + skill.md)"]
-        CLI["Go specgate CLI\n(worktree / pre-push / PR Gate)"]
+        CLI["specgate Go Binary\n(CLI + MCP stdio + worktree\n+ pre-push / PR Gate)"]
+        SQLite[("Local SQLite\n(.specgate/local.db\nWAL + FTS5 Cache)")]
         WebUI["Web Dashboard\n(frontend/)"]
     end
 
-    subgraph Edge ["2. Edge & Security (Swarm Manager)"]
+    subgraph Edge ["Tier 2A: Edge & Security (Swarm Manager)"]
         Traefik["Traefik v3\n(HTTPS / Let's Encrypt)"]
-        Gateway["Go API Gateway\n(HMAC-SHA256 + Rate Limit)"]
+        Gateway["Go API Gateway\n(HMAC-SHA256 + Rate Limit\n+ Swarm Secrets)"]
     end
 
-    subgraph Core ["3. Core Services (Private Overlay: specgate_net)"]
+    subgraph Core ["Tier 2B: Core Services (Overlay: specgate_net)"]
         Compiler["Python Compiler & Memory\n(FastAPI - Port 8082)"]
-        Verifier["Go Verifier Engine\n(HTTP :8081 + AST/Diff)"]
+        Verifier["Go Verifier Service\n(HTTP :8081 + AST/Diff)"]
     end
 
-    subgraph Data ["4. Data & External APIs"]
+    subgraph Data ["Tier 2C: Cloud Data & External APIs"]
         PG[("PostgreSQL 16 + pgvector\n(Contracts, Scorecards,\nSpec Graph, HNSW Vectors)")]
         EmbedAPI["Embedding Provider\n(OpenAI-Compatible API)"]
     end
 
-    Harness -->|"MCP stdio/HTTP"| MCP
-    MCP -->|"HTTPS + HMAC"| Traefik
-    CLI -->|"Local Fast Verify\nor Remote Sync"| Traefik
+    Harness -->|"MCP stdio (3 Tools)"| CLI
+    CLI <-->|"Fast Offline Read/Write\n(<20ms)"| SQLite
+    CLI -->|"Sync Contracts, Memory\n& Scorecards (HTTPS+HMAC)"| Traefik
     WebUI -->|"HTTPS API"| Traefik
 
     Traefik -->|"Internal HTTP :8080"| Gateway
-    Gateway -->|"/v1/compile\n/v1/memory/*"| Compiler
+    Gateway -->|"/v1/compile\n/v1/memory/*\n/v1/graph/*"| Compiler
     Gateway -->|"/v1/verify"| Verifier
 
     Compiler -->|"SQL + Recursive CTE\n+ Vector Cosine Search"| PG
@@ -58,75 +63,61 @@ flowchart LR
 
 ## 3. Core Pipelines (Left-to-Right Data Flows)
 
-### Pipeline A — Spec Compilation & Hybrid Memory Recall
+### Pipeline A — Spec Compilation, Spec Graph & `pgvector` Recall
 
 ```mermaid
 flowchart LR
-    Sources["Repo Specs & ADRs\n(Markdown + Git Timestamps\n+ Issue Notes)"]
-    Parse["Structured Parser\n(Guardrails & ACs)"]
-    Graph["Spec Graph Lookup\n(SUPERSEDES / APPLIES_TO\n/ BLOCKS Edges)"]
-    Vec["pgvector Semantic Recall\n(Past Bugs & Postmortems)"]
+    Sources["Repo Specs & ADRs\n(.specgate/ + Markdown\n+ Git Timestamps)"]
+    Parse["Structured Parser\n(Guardrails, ACs,\nExceptions)"]
+    Graph["Spec Graph (Recursive CTE)\n(SUPERSEDES / APPLIES_TO\n/ BLOCKS / Active Exceptions)"]
+    Vec["pgvector HNSW Recall\n(Past Bugs & Postmortems\n[ADVISORY])"]
     Resolve["4-Tier Authority &\nUTC Recency Resolver"]
     Budget["1,500-Token Budgeter\n+ SHA-256 contractHash"]
-    Out["ContextContract JSON\n(READY or CONFLICT_PENDING)"]
+    Cache["Sync to Local SQLite\n(.specgate/local.db)"]
 
     Sources --> Parse
     Parse --> Resolve
-    Graph -->|"Deterministic Overrides"| Resolve
-    Vec -->|"Relevant Past Lessons"| Resolve
+    Graph -->|"Deterministic Rules"| Resolve
+    Vec -->|"Advisory Warnings"| Resolve
     Resolve --> Budget
-    Budget --> Out
+    Budget --> Cache
 ```
 
-### Pipeline B — Worktree Isolation & Deterministic Verification
+### Pipeline B — Worktree Isolation, Tamper Check & Deterministic Verification
 
 ```mermaid
 flowchart LR
     WT["Isolated git worktree\n(Feature Branch)"]
-    Diff["git diff main...HEAD\n+ Optional Full .go Files"]
-    Hunk["Hunk-Aware Diff Parser\n(Exact Added Lines & Paths)"]
-    Rules["Guardrail Evaluator\n(Imports, Patterns, Configs,\nRequired Paths, Allowed Dirs)"]
-    AST["Go AST Analyzer\n(go/parser + go/ast)"]
-    Card["ConfidenceScorecard\n(PASS / FAIL + diffHash\n+ contractHash)"]
-    Gate["Release Gate\n(git pre-push / GitHub Action)"]
+    Base["Trusted Base Policy\n(origin/main .specgate/)"]
+    Diff["git diff origin/main...HEAD\n+ Optional Full .go Files"]
+    Tamper["Policy Tamper Check\n(Flag .specgate/** Edits)"]
+    Engine["Go Rule & AST Engine\n+ Pluggable Checkers\n(go test / pytest / semgrep)"]
+    Attest["ConfidenceScorecard\n(PASS/FAIL + policyTreeHash\n+ headSha + diffHash)"]
+    Gate["Release Gate\n(pre-push / GitHub Action\n+ Sync to Postgres)"]
 
     WT --> Diff
-    Diff --> Hunk
-    Diff --> AST
-    Hunk --> Rules
-    Rules --> Card
-    AST --> Card
-    Card --> Gate
+    Base --> Tamper
+    Diff --> Tamper
+    Diff --> Engine
+    Tamper --> Attest
+    Engine --> Attest
+    Attest --> Gate
 ```
 
 ---
 
-## 4. Service Boundaries & Communication Matrix
+## 4. Storage Split: Local SQLite vs. Cloud PostgreSQL
 
-| Caller | Target | Protocol | Auth / Trust | Timeout | Failure Behavior |
-|---|---|---|---|---|---|
-| AI Harness | Local MCP Adapter | MCP (`stdio` / localhost) | Local process boundary | 15s | Returns structured error; never guesses |
-| Local MCP / CLI / Web UI | `gateway/` (via Traefik) | HTTPS JSON | `X-SpecGate-Signature` (HMAC-SHA256) + 300s timestamp | 15s | CLI can verify locally offline against cached contract |
-| `gateway/` | `services/compiler/` | Internal HTTP (`specgate_net`) | Private Swarm overlay | 15s | Returns `502`/`503` structured JSON |
-| `gateway/` | `services/verifier/` | Internal HTTP (`specgate_net`) | Private Swarm overlay | 10s | Fail-closed (`503`) for remote gates |
-| `services/compiler/` | PostgreSQL + `pgvector` | TCP (`asyncpg` pool) | Swarm secret `postgres_dsn` | 5s | Fail-closed on write; degraded recall warning on read |
-| `services/verifier/` | PostgreSQL | TCP (`pgx/v5` pool) | Swarm secret `postgres_dsn` | 5s | Skips DB persistence only in local/CLI mode when `DATABASE_URL` is unset |
+| Concern | Local SQLite (`.specgate/local.db`) | Cloud PostgreSQL 16 + `pgvector` |
+|---|---|---|
+| **Primary Role** | Offline fast-path cache for CLI, `git pre-push`, and `specgate mcp` | Source of truth for multi-repo sync, team audit history, and Web Dashboard |
+| **Concurrency Model** | Single-writer WAL mode on developer laptop | Multi-service concurrent ACID access across `verifier` (Go) and `compiler` (Python) |
+| **Graph & Search** | Cached active `spec_nodes`/`spec_edges` + FTS5 local keyword search | Full Spec Graph (recursive CTEs) + `memory_chunks` (`vector(1536)` + HNSW index) |
+| **When Offline** | Verifies diffs against cached `contractHash` and blocks on `CRITICAL` failures | Syncs queued scorecards & new lessons when connectivity resumes |
 
 ---
 
-## 5. Hybrid Memory & Storage Architecture
-
-All durable data lives inside **one PostgreSQL 16 (`pgvector/pgvector:pg16`)** database:
-
-| Layer | Tables | Query Pattern | Purpose |
-|---|---|---|---|
-| **Contract & Audit Store** | `contracts`, `scorecards`, `conflicts` | Indexed B-tree + JSONB `CHECK` | Immutable history of compiled contracts, SHA-256 hashes, conflict resolutions, and verification scorecards. |
-| **Explicit Spec Graph** | `spec_nodes`, `spec_edges` | Recursive CTE traversal | Deterministic relationships (`SUPERSEDES`, `APPLIES_TO`, `BLOCKS`, `DEPENDS_ON`) between ADRs, rules, folders, and incidents. |
-| **Semantic Long-Term Memory** | `memory_chunks` | `vector(1536)` + HNSW cosine index | Fuzzy semantic recall of past bug postmortems, architectural decisions, and recurring violation patterns across chats. |
-
----
-
-## 6. Deployment Topology (DigitalOcean + Docker Swarm)
+## 5. Deployment Topology (DigitalOcean + Docker Swarm)
 
 ```mermaid
 flowchart LR
@@ -152,14 +143,3 @@ flowchart LR
     Sec -.->|"Mounted Read-Only"| COMP
     Sec -.->|"Mounted Read-Only"| DB
 ```
-
----
-
-## 7. Open Decisions for Next Step (Detailed System Design)
-
-Review this architecture first—once you approve it, we will lock down the detailed system design:
-1. **CLI Offline vs. Online Mode:** Should `specgate compile` also work 100% locally offline (parsing Markdown directly in Go) or always call `services/compiler`?
-2. **Spec Graph Schema (`004_graph`):** Exact node types (`ADR`, `RULE`, `MODULE`, `INCIDENT`, `TASK`) and edge semantics (`SUPERSEDES`, `APPLIES_TO`, `BLOCKS`, `DEPENDS_ON`).
-3. **Local MCP Transport:** Ship the Local MCP server inside the Go CLI (`specgate mcp` over `stdio`) so it's a single zero-dependency binary for Cursor / Claude Code / Antigravity?
-4. **Frontend Stack (`frontend/`):** Next.js or Vite + React + Tailwind, and auth flow (single-user API key vs. login).
-5. **Repo Cleanup:** Delete `forge/` now or archive it?
