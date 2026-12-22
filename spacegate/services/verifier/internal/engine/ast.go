@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/specgate/specgate/services/verifier/internal/types"
+	"github.com/specgate/specgate/shared/go/types"
 )
 
 func AnalyzeGoFiles(contract types.ContextContract, files map[string]string) ([]types.Violation, error) {

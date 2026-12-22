@@ -7,11 +7,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/specgate/specgate/services/verifier/internal/config"
 	"github.com/specgate/specgate/services/verifier/internal/engine"
-	"github.com/specgate/specgate/services/verifier/internal/types"
+	"github.com/specgate/specgate/shared/go/types"
 )
 
 func Verify(req types.VerifyRequest) (types.Scorecard, error) {
@@ -19,9 +20,12 @@ func Verify(req types.VerifyRequest) (types.Scorecard, error) {
 	invalid := func(message string) error {
 		return types.APIError{Code: "INVALID_REQUEST", Message: message, Status: http.StatusBadRequest}
 	}
-	sha := regexp.MustCompile(`^[0-9a-f]{64}$`)
-	if c.IssueKey == "" || req.CommitSHA == "" || !sha.MatchString(c.ContractHash) || !sha.MatchString(c.SourceFingerprint) {
-		return types.Scorecard{}, invalid("issueKey, commitSha, contractHash, and sourceFingerprint are required; hashes must be SHA-256")
+	sha64 := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	treeHash := regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+	if c.RepositoryID == "" || req.BaseSHA == "" || req.HeadSHA == "" ||
+		!sha64.MatchString(c.ContractHash) || !sha64.MatchString(c.SourceFingerprint) ||
+		!treeHash.MatchString(c.PolicyTreeHash) || c.PolicyRevision < 1 {
+		return types.Scorecard{}, invalid("repositoryId, baseSha, headSha, policyRevision, policyTreeHash, contractHash, and sourceFingerprint are required")
 	}
 	if _, err := time.Parse(time.RFC3339Nano, c.CompiledAt); err != nil {
 		return types.Scorecard{}, invalid("compiledAt must be RFC3339")
@@ -57,6 +61,7 @@ func Verify(req types.VerifyRequest) (types.Scorecard, error) {
 		}
 		seenEvidence[evidence.CriterionID] = true
 	}
+
 	diff, err := engine.ParseUnifiedDiff(req.UnifiedDiff)
 	if err != nil {
 		return types.Scorecard{}, types.APIError{Code: "INVALID_REQUEST", Message: err.Error(), Status: http.StatusUnprocessableEntity}
@@ -64,6 +69,15 @@ func Verify(req types.VerifyRequest) (types.Scorecard, error) {
 	if len(diff.Files) == 0 {
 		return types.Scorecard{}, invalid("diff has no changed files")
 	}
+
+	policyModified := false
+	for _, file := range diff.Files {
+		if file == ".specgate" || strings.HasPrefix(file, ".specgate/") {
+			policyModified = true
+			break
+		}
+	}
+
 	violations, err := engine.EvaluateRules(c, diff, config.MaxViolations())
 	if err != nil {
 		return types.Scorecard{}, types.APIError{Code: "INVALID_REQUEST", Message: err.Error(), Status: http.StatusUnprocessableEntity}
@@ -87,6 +101,7 @@ func Verify(req types.VerifyRequest) (types.Scorecard, error) {
 		violations = violations[:config.MaxViolations()]
 		violations[len(violations)-1] = types.Violation{RuleID: "VIOLATION_CAP", Severity: "CRITICAL", File: "", Message: "violation cap reached; verification failed closed"}
 	}
+
 	critical, warnings := 0, 0
 	for _, v := range violations {
 		if v.Severity == "CRITICAL" {
@@ -99,16 +114,31 @@ func Verify(req types.VerifyRequest) (types.Scorecard, error) {
 	if critical > 0 {
 		verdict = "FAIL"
 	}
+
+	mode := req.Mode
+	if mode == "" {
+		mode = "AUTHORITATIVE"
+	}
+	version := req.VerifierVersion
+	if version == "" {
+		version = "0.2.0"
+	}
+	tenantID := req.TenantID
+	if tenantID == "" {
+		tenantID = c.TenantID
+	}
+
 	hash := sha256.Sum256([]byte(req.UnifiedDiff))
 	evidence := req.ACEvidence
 	if evidence == nil {
 		evidence = []types.ACEvidence{}
 	}
 	return types.Scorecard{
-		IssueKey: c.IssueKey, Verdict: verdict, ContractHash: c.ContractHash,
-		CommitSHA: req.CommitSHA, PRURL: req.PRURL, DiffHash: hex.EncodeToString(hash[:]),
-		Engine: "go-verifier", RulesEvaluated: len(c.Guardrails), CriticalFailures: critical,
-		Warnings: warnings, Violations: violations, ACEvidence: evidence,
-		VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		TenantID: tenantID, RepositoryID: c.RepositoryID, Verdict: verdict, Mode: mode,
+		PolicyRevision: c.PolicyRevision, PolicyTreeHash: c.PolicyTreeHash, PolicyModified: policyModified,
+		ContractHash: c.ContractHash, BaseSHA: req.BaseSHA, HeadSHA: req.HeadSHA, PRURL: req.PRURL,
+		DiffHash: hex.EncodeToString(hash[:]), Engine: "go-verifier", VerifierVersion: version,
+		RulesEvaluated: len(c.Guardrails), CriticalFailures: critical, Warnings: warnings,
+		Violations: violations, ACEvidence: evidence, VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}, nil
 }

@@ -8,7 +8,7 @@ import (
 
 	"github.com/specgate/specgate/services/verifier/internal/repo"
 	"github.com/specgate/specgate/services/verifier/internal/services"
-	"github.com/specgate/specgate/services/verifier/internal/types"
+	"github.com/specgate/specgate/shared/go/types"
 )
 
 func Verify(store *repo.Store) http.HandlerFunc {

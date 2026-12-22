@@ -6,7 +6,7 @@ import (
 	"os"
 
 	"github.com/specgate/specgate/services/verifier/internal/services"
-	"github.com/specgate/specgate/services/verifier/internal/types"
+	"github.com/specgate/specgate/shared/go/types"
 )
 
 // The CLI accepts a VerifyRequest JSON document on stdin and emits a scorecard.

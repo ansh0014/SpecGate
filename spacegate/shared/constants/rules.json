@@ -1,6 +1,0 @@
-{
-  "ruleTypes": ["FORBID_IMPORT", "FORBID_PATTERN", "REQUIRE_PATH", "REQUIRE_TEST", "ALLOWED_DIRS", "FORBID_CONFIG"],
-  "severities": ["CRITICAL", "WARNING"],
-  "contractStatuses": ["READY", "STALE", "CONFLICT_PENDING"],
-  "verdicts": ["PASS", "FAIL", "INVALIDATED"]
-}

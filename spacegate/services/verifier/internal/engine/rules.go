@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/specgate/specgate/services/verifier/internal/types"
+	"github.com/specgate/specgate/shared/go/types"
 )
 
 var importSpec = regexp.MustCompile(`(?:\bfrom\s*|\bimport\s*\(|\brequire\s*\(|\bimport\s+|^\s*)["']([^"']+)["']`)
@@ -148,6 +148,16 @@ func EvaluateRules(contract types.ContextContract, diff ParsedDiff, cap int) ([]
 					continue
 				}
 				if re.MatchString(line.Text) && !add(rule, line.File, line.Line, "forbidden pattern: "+rule.Pattern) {
+					return violations, nil
+				}
+			}
+		case "FORBID_PATH":
+			re, err := glob(rule.Pattern)
+			if err != nil {
+				return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+			}
+			for _, file := range diff.Files {
+				if re.MatchString(file) && !add(rule, file, 0, "forbidden path modified: "+rule.Pattern) {
 					return violations, nil
 				}
 			}
