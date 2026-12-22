@@ -1,10 +1,3 @@
-from pydantic import BaseModel, Field
+from specgate_shared.types.conflict import ContextConflict
 
-
-class Conflict(BaseModel):
-    id: str
-    issue_key: str = Field(alias="issueKey")
-    details: str
-    status: str = "OPEN"
-    source_refs: list[str] = Field(alias="sourceRefs")
-    created_at: str = Field(alias="createdAt")
+__all__ = ["ContextConflict"]
