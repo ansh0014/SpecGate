@@ -1,4 +1,4 @@
-package services
+package verifier
 
 import (
 	"crypto/sha256"
@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/specgate/specgate/services/verifier/internal/config"
 	"github.com/specgate/specgate/services/verifier/internal/engine"
 	"github.com/specgate/specgate/shared/go/types"
 )
@@ -19,6 +20,8 @@ const (
 	defaultVerifyMode      = "AUTHORITATIVE"
 	defaultVerifierVersion = "0.2.0"
 	verifierEngineName     = "go-verifier"
+	defaultMaxViolations   = 100
+	maxAllowedViolations   = 1000
 )
 
 var (
@@ -39,7 +42,7 @@ func Verify(request types.VerifyRequest) (types.Scorecard, error) {
 		return types.Scorecard{}, badRequest("diff has no changed files")
 	}
 
-	maxViolations := config.MaxViolations()
+	maxViolations := loadMaxViolations()
 	ruleViolations, err := engine.EvaluateRules(request.Contract, diff, maxViolations)
 	if err != nil {
 		return types.Scorecard{}, types.APIError{Code: "INVALID_REQUEST", Message: err.Error(), Status: http.StatusUnprocessableEntity}
@@ -57,6 +60,14 @@ func Verify(request types.VerifyRequest) (types.Scorecard, error) {
 	}
 
 	return buildScorecard(request, diff, violations, criticalCount, warningCount, verdict), nil
+}
+
+func loadMaxViolations() int {
+	parsed, err := strconv.Atoi(os.Getenv("MAX_VIOLATIONS"))
+	if err != nil || parsed < 1 || parsed > maxAllowedViolations {
+		return defaultMaxViolations
+	}
+	return parsed
 }
 
 func validateVerifyRequest(request types.VerifyRequest) error {

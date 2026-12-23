@@ -1,3 +1,0 @@
-DROP TABLE IF EXISTS conflicts;
-DROP TABLE IF EXISTS scorecards;
-DROP TABLE IF EXISTS contracts;

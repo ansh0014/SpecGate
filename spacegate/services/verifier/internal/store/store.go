@@ -1,16 +1,61 @@
-package repo
+package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/specgate/specgate/shared/go/config"
 	"github.com/specgate/specgate/shared/go/types"
 )
 
+const connMaxLifetime = 30 * time.Minute
+
+type Store struct {
+	db *sql.DB
+}
+
+func Open(ctx context.Context, dbCfg config.DatabaseConfig) (*Store, error) {
+	if dbCfg.URL == "" {
+		return &Store{}, nil
+	}
+
+	db, err := sql.Open("pgx", dbCfg.URL)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(dbCfg.MaxConns)
+	db.SetMaxIdleConns(dbCfg.MinConns)
+	db.SetConnMaxLifetime(connMaxLifetime)
+
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("postgres connectivity: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Health(ctx context.Context) error {
+	if s.db == nil {
+		return nil
+	}
+	return s.db.PingContext(ctx)
+}
+
+func (s *Store) Close() error {
+	if s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
 func (s *Store) SaveScorecard(ctx context.Context, tenantID string, card types.Scorecard) error {
-	if s.DB == nil {
+	if s.db == nil {
 		return nil
 	}
 	if tenantID == "" {
@@ -19,6 +64,7 @@ func (s *Store) SaveScorecard(ctx context.Context, tenantID string, card types.S
 	if tenantID == "" {
 		return errors.New("tenantId is required when database persistence is enabled")
 	}
+
 	payload, err := json.Marshal(card)
 	if err != nil {
 		return err
@@ -27,7 +73,8 @@ func (s *Store) SaveScorecard(ctx context.Context, tenantID string, card types.S
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `
+
+	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO scorecards (
 			tenant_id, repository_id, policy_revision, policy_tree_hash, policy_modified,
 			contract_hash, base_sha, head_sha, pr_url, diff_hash, verdict, mode, engine,
@@ -40,9 +87,9 @@ func (s *Store) SaveScorecard(ctx context.Context, tenantID string, card types.S
 	return err
 }
 
-func nullString(s string) any {
-	if s == "" {
+func nullString(value string) any {
+	if value == "" {
 		return nil
 	}
-	return s
+	return value
 }

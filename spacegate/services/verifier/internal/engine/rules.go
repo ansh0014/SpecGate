@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/specgate/specgate/shared/go/types"
 )
@@ -109,9 +110,49 @@ func moduleMatches(pattern, module string) bool {
 	return module == pattern || strings.HasPrefix(module, strings.TrimSuffix(pattern, "/")+"/")
 }
 
+type activeException struct {
+	ruleID  string
+	matcher *regexp.Regexp
+}
+
+func compileActiveExceptions(exceptions []types.PolicyException, now time.Time) ([]activeException, error) {
+	active := make([]activeException, 0, len(exceptions))
+	for _, exc := range exceptions {
+		if exc.RuleID == "" || exc.PathGlob == "" || exc.ExpiresAt == "" {
+			return nil, fmt.Errorf("invalid exception %q", exc.ID)
+		}
+		expiresAt, err := time.Parse(time.RFC3339Nano, exc.ExpiresAt)
+		if err != nil {
+			return nil, fmt.Errorf("exception %q: invalid expiresAt: %w", exc.ID, err)
+		}
+		if !expiresAt.After(now) {
+			continue
+		}
+		matcher, err := glob(exc.PathGlob)
+		if err != nil {
+			return nil, fmt.Errorf("exception %q: %w", exc.ID, err)
+		}
+		active = append(active, activeException{ruleID: exc.RuleID, matcher: matcher})
+	}
+	return active, nil
+}
+
+func isWaived(exceptions []activeException, ruleID, file string) bool {
+	for _, exc := range exceptions {
+		if exc.ruleID == ruleID && (file == "" || exc.matcher.MatchString(file)) {
+			return true
+		}
+	}
+	return false
+}
+
 func EvaluateRules(contract types.ContextContract, diff ParsedDiff, cap int) ([]types.Violation, error) {
 	if cap < 1 {
 		return nil, fmt.Errorf("violation cap must be positive")
+	}
+	activeExceptions, err := compileActiveExceptions(contract.Exceptions, time.Now().UTC())
+	if err != nil {
+		return nil, err
 	}
 	violations := []types.Violation{}
 	imports := importedModules(diff.NewLines)
@@ -120,6 +161,9 @@ func EvaluateRules(contract types.ContextContract, diff ParsedDiff, cap int) ([]
 		deleted[file] = true
 	}
 	add := func(rule types.GuardrailRule, file string, line int, message string) bool {
+		if isWaived(activeExceptions, rule.ID, file) {
+			return true
+		}
 		if len(violations) >= cap {
 			violations[cap-1] = types.Violation{RuleID: "VIOLATION_CAP", Severity: "CRITICAL", File: "", Message: "violation cap reached; verification failed closed"}
 			return false
