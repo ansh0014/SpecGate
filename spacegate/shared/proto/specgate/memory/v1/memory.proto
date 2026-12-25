@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package specgate.memory.v1;
+
+option go_package = "github.com/specgate/specgate/shared/go/gen/memory/v1;memoryv1";
+
+import "specgate/common/v1/types.proto";
+
+service MemoryService {
+  rpc SearchAdvisoryMemory(SearchAdvisoryMemoryRequest) returns (SearchAdvisoryMemoryResponse);
+  rpc CreateLesson(CreateLessonRequest) returns (CreateLessonResponse);
+  rpc ApproveLesson(ApproveLessonRequest) returns (ApproveLessonResponse);
+  rpc DeprecateLesson(DeprecateLessonRequest) returns (DeprecateLessonResponse);
+}
+
+enum MemoryStatus {
+  MEMORY_STATUS_UNSPECIFIED = 0;
+  MEMORY_STATUS_DRAFT = 1;
+  MEMORY_STATUS_APPROVED = 2;
+  MEMORY_STATUS_DEPRECATED = 3;
+}
+
+message SearchAdvisoryMemoryRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  string query = 3;
+  uint32 limit = 4;
+}
+
+message SearchAdvisoryMemoryResponse {
+  repeated specgate.common.v1.AdvisoryLesson lessons = 1;
+}
+
+message CreateLessonRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  string source_type = 3;
+  string source_ref = 4;
+  string title = 5;
+  string content = 6;
+  repeated string applies_to = 7;
+}
+
+message CreateLessonResponse {
+  string lesson_id = 1;
+  MemoryStatus status = 2;
+}
+
+message ApproveLessonRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string lesson_id = 2;
+}
+
+message ApproveLessonResponse {
+  string lesson_id = 1;
+  MemoryStatus status = 2;
+}
+
+message DeprecateLessonRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string lesson_id = 2;
+}
+
+message DeprecateLessonResponse {
+  string lesson_id = 1;
+  MemoryStatus status = 2;
+}

@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package specgate.compiler.v1;
+
+option go_package = "github.com/specgate/specgate/shared/go/gen/compiler/v1;compilerv1";
+
+import "google/protobuf/timestamp.proto";
+import "specgate/common/v1/types.proto";
+
+service CompilerService {
+  rpc CompileContract(CompileContractRequest) returns (CompileContractResponse);
+  rpc GetContract(GetContractRequest) returns (GetContractResponse);
+  rpc ResolveConflict(ResolveConflictRequest) returns (ResolveConflictResponse);
+  rpc InvalidateContract(InvalidateContractRequest) returns (InvalidateContractResponse);
+}
+
+message SpecSource {
+  string ref = 1;
+  uint32 tier = 2;
+  google.protobuf.Timestamp updated_at = 3;
+  string content = 4;
+}
+
+message CompileContractRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  repeated string scope = 3;
+  uint64 policy_revision = 4;
+  string policy_tree_hash = 5;
+  repeated SpecSource sources = 6;
+}
+
+message CompileContractResponse {
+  specgate.common.v1.ContextContract contract = 1;
+}
+
+message GetContractRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  string contract_hash = 3;
+}
+
+message GetContractResponse {
+  specgate.common.v1.ContextContract contract = 1;
+}
+
+message ResolveConflictRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  string conflict_id = 3;
+  string resolution = 4;
+}
+
+message ResolveConflictResponse {
+  string conflict_id = 1;
+  string status = 2;
+}
+
+message InvalidateContractRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  uint64 new_policy_revision = 3;
+}
+
+message InvalidateContractResponse {
+  uint32 invalidated_count = 1;
+}

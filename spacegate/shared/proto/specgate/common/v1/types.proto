@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package specgate.common.v1;
+
+option go_package = "github.com/specgate/specgate/shared/go/gen/common/v1;commonv1";
+
+import "google/protobuf/timestamp.proto";
+
+enum RuleType {
+  RULE_TYPE_UNSPECIFIED = 0;
+  RULE_TYPE_FORBID_IMPORT = 1;
+  RULE_TYPE_FORBID_PATTERN = 2;
+  RULE_TYPE_FORBID_CONFIG = 3;
+  RULE_TYPE_FORBID_PATH = 4;
+  RULE_TYPE_REQUIRE_PATH = 5;
+  RULE_TYPE_REQUIRE_TEST = 6;
+  RULE_TYPE_ALLOWED_DIRS = 7;
+}
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_CRITICAL = 1;
+  SEVERITY_WARNING = 2;
+}
+
+enum ContractStatus {
+  CONTRACT_STATUS_UNSPECIFIED = 0;
+  CONTRACT_STATUS_READY = 1;
+  CONTRACT_STATUS_STALE = 2;
+  CONTRACT_STATUS_CONFLICT_PENDING = 3;
+}
+
+enum Verdict {
+  VERDICT_UNSPECIFIED = 0;
+  VERDICT_PASS = 1;
+  VERDICT_FAIL = 2;
+  VERDICT_INVALIDATED = 3;
+}
+
+enum VerificationMode {
+  VERIFICATION_MODE_UNSPECIFIED = 0;
+  VERIFICATION_MODE_AUTHORITATIVE = 1;
+  VERIFICATION_MODE_OFFLINE_CACHED = 2;
+}
+
+message TenantContext {
+  string tenant_id = 1;
+  string org_id = 2;
+  string actor = 3;
+  repeated string scopes = 4;
+}
+
+message GuardrailRule {
+  string id = 1;
+  RuleType type = 2;
+  string pattern = 3;
+  Severity severity = 4;
+  uint32 source_tier = 5;
+  string source_ref = 6;
+  string rationale = 7;
+}
+
+message PolicyException {
+  string id = 1;
+  string rule_id = 2;
+  string path_glob = 3;
+  string reason = 4;
+  string approved_by = 5;
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+message AcceptanceCriterion {
+  string id = 1;
+  string description = 2;
+  string source_ref = 3;
+}
+
+message AdvisoryLesson {
+  string id = 1;
+  string source_ref = 2;
+  string summary = 3;
+  double similarity = 4;
+}
+
+message ContextContract {
+  string tenant_id = 1;
+  string repository_id = 2;
+  repeated string scope = 3;
+  uint64 policy_revision = 4;
+  string policy_tree_hash = 5;
+  string contract_hash = 6;
+  string source_fingerprint = 7;
+  ContractStatus status = 8;
+  repeated GuardrailRule guardrails = 9;
+  repeated PolicyException exceptions = 10;
+  repeated AcceptanceCriterion acceptance_criteria = 11;
+  repeated AdvisoryLesson advisory_lessons = 12;
+  bool advisory_degraded = 13;
+  google.protobuf.Timestamp compiled_at = 14;
+}
+
+message Violation {
+  string rule_id = 1;
+  Severity severity = 2;
+  string file = 3;
+  uint32 line = 4;
+  string message = 5;
+}
+
+message ACEvidence {
+  string criterion_id = 1;
+  string evidence = 2;
+}
+
+message Scorecard {
+  string tenant_id = 1;
+  string repository_id = 2;
+  Verdict verdict = 3;
+  VerificationMode mode = 4;
+  uint64 policy_revision = 5;
+  string policy_tree_hash = 6;
+  bool policy_modified = 7;
+  string contract_hash = 8;
+  string base_sha = 9;
+  string head_sha = 10;
+  string pr_url = 11;
+  string diff_hash = 12;
+  string engine = 13;
+  string verifier_version = 14;
+  uint32 rules_evaluated = 15;
+  uint32 critical_failures = 16;
+  uint32 warnings = 17;
+  repeated Violation violations = 18;
+  repeated ACEvidence ac_evidence = 19;
+  google.protobuf.Timestamp verified_at = 20;
+}
+
+message ErrorDetail {
+  string code = 1;
+  string message = 2;
+}

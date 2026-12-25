@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package specgate.graph.v1;
+
+option go_package = "github.com/specgate/specgate/shared/go/gen/graph/v1;graphv1";
+
+import "google/protobuf/timestamp.proto";
+import "specgate/common/v1/types.proto";
+
+service SpecGraphService {
+  rpc ResolveEffectivePolicy(ResolveEffectivePolicyRequest) returns (ResolveEffectivePolicyResponse);
+  rpc UpsertNode(UpsertNodeRequest) returns (UpsertNodeResponse);
+  rpc UpsertEdge(UpsertEdgeRequest) returns (UpsertEdgeResponse);
+  rpc ApproveException(ApproveExceptionRequest) returns (ApproveExceptionResponse);
+}
+
+enum NodeType {
+  NODE_TYPE_UNSPECIFIED = 0;
+  NODE_TYPE_ADR = 1;
+  NODE_TYPE_RULE = 2;
+  NODE_TYPE_MODULE = 3;
+  NODE_TYPE_LESSON = 4;
+  NODE_TYPE_EXCEPTION = 5;
+}
+
+enum EdgeType {
+  EDGE_TYPE_UNSPECIFIED = 0;
+  EDGE_TYPE_SUPERSEDES = 1;
+  EDGE_TYPE_APPLIES_TO = 2;
+  EDGE_TYPE_BLOCKS = 3;
+  EDGE_TYPE_DEPENDS_ON = 4;
+}
+
+message ResolveEffectivePolicyRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  repeated string scope = 3;
+}
+
+message ResolveEffectivePolicyResponse {
+  uint64 policy_revision = 1;
+  string policy_tree_hash = 2;
+  repeated specgate.common.v1.GuardrailRule guardrails = 3;
+  repeated specgate.common.v1.PolicyException active_exceptions = 4;
+}
+
+message UpsertNodeRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  string node_id = 3;
+  NodeType node_type = 4;
+  string ref = 5;
+  uint64 expected_revision = 6;
+  bytes payload_json = 7;
+  google.protobuf.Timestamp expires_at = 8;
+}
+
+message UpsertNodeResponse {
+  string node_id = 1;
+  uint64 revision = 2;
+}
+
+message UpsertEdgeRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string from_node_id = 2;
+  string to_node_id = 3;
+  EdgeType edge_type = 4;
+}
+
+message UpsertEdgeResponse {
+  string edge_id = 1;
+}
+
+message ApproveExceptionRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  string rule_id = 3;
+  string path_glob = 4;
+  string reason = 5;
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+message ApproveExceptionResponse {
+  specgate.common.v1.PolicyException exception = 1;
+}

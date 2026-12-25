@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package specgate.audit.v1;
+
+option go_package = "github.com/specgate/specgate/shared/go/gen/audit/v1;auditv1";
+
+import "google/protobuf/timestamp.proto";
+import "specgate/common/v1/types.proto";
+
+service AuditService {
+  rpc SignAttestation(SignAttestationRequest) returns (SignAttestationResponse);
+  rpc VerifyAttestation(VerifyAttestationRequest) returns (VerifyAttestationResponse);
+  rpc ListAuditTrail(ListAuditTrailRequest) returns (ListAuditTrailResponse);
+}
+
+message Attestation {
+  string id = 1;
+  string tenant_id = 2;
+  string repository_id = 3;
+  string base_sha = 4;
+  string head_sha = 5;
+  string policy_tree_hash = 6;
+  string contract_hash = 7;
+  string diff_hash = 8;
+  specgate.common.v1.Verdict verdict = 9;
+  string signing_key_id = 10;
+  string signature_b64 = 11;
+  bytes statement_json = 12;
+  google.protobuf.Timestamp created_at = 13;
+}
+
+message SignAttestationRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string idempotency_key = 2;
+  specgate.common.v1.Scorecard scorecard = 3;
+  string evidence_hash = 4;
+}
+
+message SignAttestationResponse {
+  Attestation attestation = 1;
+}
+
+message VerifyAttestationRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  string head_sha = 3;
+}
+
+message VerifyAttestationResponse {
+  bool valid = 1;
+  Attestation attestation = 2;
+}
+
+message ListAuditTrailRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  string repository_id = 2;
+  uint32 limit = 3;
+}
+
+message AuditEntry {
+  string id = 1;
+  string actor = 2;
+  string action = 3;
+  string resource_type = 4;
+  string resource_id = 5;
+  bytes details_json = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message ListAuditTrailResponse {
+  repeated AuditEntry entries = 1;
+}

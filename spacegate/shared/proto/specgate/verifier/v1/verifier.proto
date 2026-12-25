@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package specgate.verifier.v1;
+
+option go_package = "github.com/specgate/specgate/shared/go/gen/verifier/v1;verifierv1";
+
+import "specgate/common/v1/types.proto";
+
+service VerifierService {
+  // Unary RPC for standard PR diffs (< 4 MiB).
+  rpc VerifyDiff(VerifyDiffRequest) returns (VerifyDiffResponse);
+
+  // Client-streaming RPC for large diffs and full source files for AST analysis.
+  rpc VerifyStream(stream VerifyStreamChunk) returns (VerifyDiffResponse);
+}
+
+message SourceFile {
+  string path = 1;
+  bytes content = 2;
+}
+
+message VerifyDiffRequest {
+  specgate.common.v1.TenantContext tenant = 1;
+  specgate.common.v1.ContextContract contract = 2;
+  string base_sha = 3;
+  string head_sha = 4;
+  string pr_url = 5;
+  specgate.common.v1.VerificationMode mode = 6;
+  string verifier_version = 7;
+  bytes unified_diff = 8;
+  repeated specgate.common.v1.ACEvidence ac_evidence = 9;
+  repeated SourceFile ast_files = 10;
+}
+
+message VerifyStreamChunk {
+  oneof part {
+    VerifyDiffRequest metadata = 1;
+    bytes diff_chunk = 2;
+    SourceFile ast_file = 3;
+  }
+}
+
+message VerifyDiffResponse {
+  specgate.common.v1.Scorecard scorecard = 1;
+}

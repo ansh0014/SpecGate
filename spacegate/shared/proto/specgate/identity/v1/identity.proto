@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package specgate.identity.v1;
+
+option go_package = "github.com/specgate/specgate/shared/go/gen/identity/v1;identityv1";
+
+import "google/protobuf/timestamp.proto";
+import "specgate/common/v1/types.proto";
+
+service IdentityService {
+  rpc IssueToken(IssueTokenRequest) returns (IssueTokenResponse);
+  rpc ValidateKey(ValidateKeyRequest) returns (ValidateKeyResponse);
+  rpc GetQuota(GetQuotaRequest) returns (GetQuotaResponse);
+  rpc GetJWKS(GetJWKSRequest) returns (GetJWKSResponse);
+}
+
+message IssueTokenRequest {
+  string api_key = 1;
+}
+
+message IssueTokenResponse {
+  string access_token = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+message ValidateKeyRequest {
+  string api_key = 1;
+}
+
+message ValidateKeyResponse {
+  bool valid = 1;
+  specgate.common.v1.TenantContext tenant = 2;
+}
+
+message GetQuotaRequest {
+  string tenant_id = 1;
+}
+
+message GetQuotaResponse {
+  uint32 max_requests_per_min = 1;
+  uint32 max_repos = 2;
+  uint32 max_embedding_jobs_day = 3;
+}
+
+message GetJWKSRequest {}
+
+message GetJWKSResponse {
+  bytes jwks_json = 1;
+}
