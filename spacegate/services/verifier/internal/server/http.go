@@ -66,7 +66,7 @@ func handleVerify(dbStore *store.Store) http.HandlerFunc {
 			return
 		}
 
-		scorecard, err := verifier.Verify(request)
+		scorecard, err := verifier.Verify(r.Context(), request)
 		if err != nil {
 			var apiError types.APIError
 			if errors.As(err, &apiError) {

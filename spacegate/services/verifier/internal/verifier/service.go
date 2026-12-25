@@ -1,6 +1,7 @@
 package verifier
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"os"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/specgate/specgate/services/verifier/internal/engine"
@@ -29,7 +29,7 @@ var (
 	treeHashPattern = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 )
 
-func Verify(request types.VerifyRequest) (types.Scorecard, error) {
+func Verify(ctx context.Context, request types.VerifyRequest) (types.Scorecard, error) {
 	if err := validateVerifyRequest(request); err != nil {
 		return types.Scorecard{}, err
 	}
@@ -42,24 +42,32 @@ func Verify(request types.VerifyRequest) (types.Scorecard, error) {
 		return types.Scorecard{}, badRequest("diff has no changed files")
 	}
 
-	maxViolations := loadMaxViolations()
-	ruleViolations, err := engine.EvaluateRules(request.Contract, diff, maxViolations)
-	if err != nil {
-		return types.Scorecard{}, types.APIError{Code: "INVALID_REQUEST", Message: err.Error(), Status: http.StatusUnprocessableEntity}
-	}
-	astViolations, err := engine.AnalyzeGoFiles(request.Contract, request.Files)
+	// Stage 1: Input Guardrails (fail-fast tamper + path boundaries + active exceptions)
+	inputResult, err := engine.RunInputGuardrails(request.Contract, diff, time.Now().UTC())
 	if err != nil {
 		return types.Scorecard{}, types.APIError{Code: "INVALID_REQUEST", Message: err.Error(), Status: http.StatusUnprocessableEntity}
 	}
 
-	violations := mergeAndCapViolations(ruleViolations, astViolations, maxViolations)
+	// Stage 2 & 3: Concurrent Output Guardrails + Deterministic Output Gate
+	violations, err := engine.RunOutputGuardrails(
+		ctx,
+		request.Contract,
+		diff,
+		request.Files,
+		inputResult,
+		loadMaxViolations(),
+	)
+	if err != nil {
+		return types.Scorecard{}, types.APIError{Code: "INVALID_REQUEST", Message: err.Error(), Status: http.StatusUnprocessableEntity}
+	}
+
 	criticalCount, warningCount := countSeverities(violations)
 	verdict := "PASS"
 	if criticalCount > 0 {
 		verdict = "FAIL"
 	}
 
-	return buildScorecard(request, diff, violations, criticalCount, warningCount, verdict), nil
+	return buildScorecard(request, inputResult.PolicyModified, violations, criticalCount, warningCount, verdict), nil
 }
 
 func loadMaxViolations() int {
@@ -121,31 +129,6 @@ func validateAcceptanceEvidence(criteria []types.AcceptanceCriterion, evidenceLi
 	return nil
 }
 
-func mergeAndCapViolations(primary, secondary []types.Violation, maxViolations int) []types.Violation {
-	merged := make([]types.Violation, 0, len(primary)+len(secondary))
-	seen := make(map[string]bool, len(primary)+len(secondary))
-
-	for _, violation := range append(primary, secondary...) {
-		key := fmt.Sprintf("%s|%s|%d", violation.RuleID, violation.File, violation.Line)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		merged = append(merged, violation)
-	}
-
-	if len(merged) > maxViolations {
-		merged = merged[:maxViolations]
-		merged[maxViolations-1] = types.Violation{
-			RuleID:   "VIOLATION_CAP",
-			Severity: "CRITICAL",
-			File:     "",
-			Message:  "violation cap reached; verification failed closed",
-		}
-	}
-	return merged
-}
-
 func countSeverities(violations []types.Violation) (int, int) {
 	criticalCount, warningCount := 0, 0
 	for _, violation := range violations {
@@ -158,18 +141,9 @@ func countSeverities(violations []types.Violation) (int, int) {
 	return criticalCount, warningCount
 }
 
-func hasPolicyModification(files []string) bool {
-	for _, file := range files {
-		if file == ".specgate" || strings.HasPrefix(file, ".specgate/") {
-			return true
-		}
-	}
-	return false
-}
-
 func buildScorecard(
 	request types.VerifyRequest,
-	diff engine.ParsedDiff,
+	policyModified bool,
 	violations []types.Violation,
 	criticalCount, warningCount int,
 	verdict string,
@@ -199,7 +173,7 @@ func buildScorecard(
 		Mode:             mode,
 		PolicyRevision:   request.Contract.PolicyRevision,
 		PolicyTreeHash:   request.Contract.PolicyTreeHash,
-		PolicyModified:   hasPolicyModification(diff.Files),
+		PolicyModified:   policyModified,
 		ContractHash:     request.Contract.ContractHash,
 		BaseSHA:          request.BaseSHA,
 		HeadSHA:          request.HeadSHA,
