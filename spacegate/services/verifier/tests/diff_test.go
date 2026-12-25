@@ -3,7 +3,7 @@ package tests
 import (
 	"testing"
 
-	"github.com/specgate/specgate/services/verifier/internal/engine"
+	"github.com/specgate/specgate/shared/go/engine"
 )
 
 func TestDiffUsesHunkLineNumbers(t *testing.T) {

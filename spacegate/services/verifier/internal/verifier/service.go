@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/specgate/specgate/services/verifier/internal/engine"
+	"github.com/specgate/specgate/shared/go/engine"
 	"github.com/specgate/specgate/shared/go/types"
 )
 
