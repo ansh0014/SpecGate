@@ -19,10 +19,10 @@ const (
 	maxVerifyBodyBytes = 5 << 20
 )
 
-func NewHandler(dbStore *store.Store) http.Handler {
+func NewHandler(pool *verifier.Pool, dbStore *store.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth(dbStore))
-	mux.HandleFunc("POST /v1/verify", handleVerify(dbStore))
+	mux.HandleFunc("POST /v1/verify", handleVerify(pool, dbStore))
 	return mux
 }
 
@@ -43,7 +43,7 @@ func handleHealth(dbStore *store.Store) http.HandlerFunc {
 	}
 }
 
-func handleVerify(dbStore *store.Store) http.HandlerFunc {
+func handleVerify(pool *verifier.Pool, dbStore *store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxVerifyBodyBytes)
 		decoder := json.NewDecoder(r.Body)
@@ -66,7 +66,7 @@ func handleVerify(dbStore *store.Store) http.HandlerFunc {
 			return
 		}
 
-		scorecard, err := verifier.Verify(r.Context(), request)
+		scorecard, err := pool.Submit(r.Context(), request)
 		if err != nil {
 			var apiError types.APIError
 			if errors.As(err, &apiError) {

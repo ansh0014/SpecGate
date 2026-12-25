@@ -2,7 +2,10 @@ package tests
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,5 +116,43 @@ func safeNew() string { return "ok" }
 	}
 	if card.Verdict != "PASS" || len(card.Violations) != 0 {
 		t.Fatalf("expected untouched legacy line to be ignored, got %+v", card.Violations)
+	}
+}
+
+func TestWorkerPoolConcurrentSubmitAndGracefulShutdown(t *testing.T) {
+	pool := verifier.NewPool(4, 32)
+	contract := baseContract([]types.GuardrailRule{
+		{ID: "no-fmt", Type: "FORBID_IMPORT", Pattern: "fmt", Severity: "CRITICAL", SourceTier: 3, SourceRef: "docs/adr/001.md"},
+	}, nil)
+	request := types.VerifyRequest{
+		Contract:    contract,
+		BaseSHA:     "1111111",
+		HeadSHA:     "2222222",
+		UnifiedDiff: "diff --git a/main.go b/main.go\n+++ b/main.go\n@@ -0,0 +1 @@\n+import \"fmt\"\n",
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			card, err := pool.Submit(context.Background(), request)
+			if err != nil {
+				t.Errorf("unexpected error: %v", err)
+				return
+			}
+			if card.Verdict != "FAIL" || card.CriticalFailures != 1 {
+				t.Errorf("unexpected scorecard: %+v", card)
+			}
+		}()
+	}
+	wg.Wait()
+
+	pool.Shutdown()
+
+	_, err := pool.Submit(context.Background(), request)
+	var apiErr types.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 after shutdown, got %v", err)
 	}
 }

@@ -7,16 +7,15 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/specgate/specgate/shared/go/types"
 )
 
 var importSpec = regexp.MustCompile(`(?:\bfrom\s*|\bimport\s*\(|\brequire\s*\(|\bimport\s+|^\s*)["']([^"']+)["']`)
 
-// RunOutputGuardrails executes Stage 2 code evaluators concurrently (imports/patterns,
-// config rules, required paths/tests, and scoped Go AST) and applies Stage 3 deterministic
-// sorting, waiver filtering, deduplication, and fail-closed violation capping.
+// RunOutputGuardrails executes Stage 2 code evaluators cleanly inside a bounded worker
+// (imports/patterns, config rules, required paths/tests, and scoped Go AST) and applies
+// Stage 3 deterministic sorting, deduplication, and fail-closed violation capping.
 func RunOutputGuardrails(
 	ctx context.Context,
 	contract types.ContextContract,
@@ -29,72 +28,29 @@ func RunOutputGuardrails(
 		return nil, fmt.Errorf("violation cap must be positive")
 	}
 
-	workerCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	type workerOutcome struct {
-		violations []types.Violation
-		err        error
+	importViolations, err := evalImportAndPatternRules(ctx, contract.Guardrails, diff, inputResult.ActiveExceptions)
+	if err != nil {
+		return nil, err
+	}
+	configViolations, err := evalConfigRules(ctx, contract.Guardrails, diff, inputResult.ActiveExceptions)
+	if err != nil {
+		return nil, err
+	}
+	requiredViolations, err := evalRequiredPathRules(ctx, contract.Guardrails, diff, inputResult.ActiveExceptions)
+	if err != nil {
+		return nil, err
+	}
+	astViolations, err := AnalyzeGoFiles(ctx, contract, files, buildChangedLineIndex(diff), inputResult.ActiveExceptions)
+	if err != nil {
+		return nil, err
 	}
 
-	outcomes := make([]workerOutcome, 4)
-	var wg sync.WaitGroup
-	wg.Add(4)
-
-	// Worker 0: Import & pattern guardrails on added lines
-	go func() {
-		defer wg.Done()
-		v, err := evalImportAndPatternRules(workerCtx, contract.Guardrails, diff, inputResult.ActiveExceptions)
-		if err != nil {
-			cancel()
-		}
-		outcomes[0] = workerOutcome{violations: v, err: err}
-	}()
-
-	// Worker 1: Config guardrails on config files
-	go func() {
-		defer wg.Done()
-		v, err := evalConfigRules(workerCtx, contract.Guardrails, diff, inputResult.ActiveExceptions)
-		if err != nil {
-			cancel()
-		}
-		outcomes[1] = workerOutcome{violations: v, err: err}
-	}()
-
-	// Worker 2: Required path & test guardrails
-	go func() {
-		defer wg.Done()
-		v, err := evalRequiredPathRules(workerCtx, contract.Guardrails, diff, inputResult.ActiveExceptions)
-		if err != nil {
-			cancel()
-		}
-		outcomes[2] = workerOutcome{violations: v, err: err}
-	}()
-
-	// Worker 3: Scoped Go AST analyzer (changed lines only)
-	go func() {
-		defer wg.Done()
-		v, err := AnalyzeGoFiles(workerCtx, contract, files, buildChangedLineIndex(diff), inputResult.ActiveExceptions)
-		if err != nil {
-			cancel()
-		}
-		outcomes[3] = workerOutcome{violations: v, err: err}
-	}()
-
-	wg.Wait()
-
-	for _, outcome := range outcomes {
-		if outcome.err != nil {
-			return nil, outcome.err
-		}
-	}
-
-	// Stage 3: Deterministic merge, sort, deduplicate, and fail-closed cap
-	combined := make([]types.Violation, 0, len(inputResult.Violations))
+	combined := make([]types.Violation, 0, len(inputResult.Violations)+len(importViolations)+len(configViolations)+len(requiredViolations)+len(astViolations))
 	combined = append(combined, inputResult.Violations...)
-	for _, outcome := range outcomes {
-		combined = append(combined, outcome.violations...)
-	}
+	combined = append(combined, importViolations...)
+	combined = append(combined, configViolations...)
+	combined = append(combined, requiredViolations...)
+	combined = append(combined, astViolations...)
 
 	return finalizeViolations(combined, maxViolations), nil
 }

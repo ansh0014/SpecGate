@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/specgate/specgate/services/verifier/internal/server"
 	"github.com/specgate/specgate/services/verifier/internal/store"
+	"github.com/specgate/specgate/services/verifier/internal/verifier"
 	"github.com/specgate/specgate/shared/go/config"
 )
 
@@ -45,6 +47,10 @@ func main() {
 		}
 	}()
 
+	workerCount := parsePositiveInt("VERIFIER_WORKERS")
+	queueSize := parsePositiveInt("VERIFIER_QUEUE_SIZE")
+	pool := verifier.NewPool(workerCount, queueSize)
+
 	port := os.Getenv("VERIFIER_PORT")
 	if port == "" {
 		port = defaultPort
@@ -52,7 +58,7 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr:              ":" + port,
-		Handler:           server.NewHandler(dbStore),
+		Handler:           server.NewHandler(pool, dbStore),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
@@ -72,6 +78,15 @@ func main() {
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancelShutdown()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
-		log.Printf("graceful shutdown failed: %v", err)
+		log.Printf("http shutdown failed: %v", err)
 	}
+	pool.Shutdown()
+}
+
+func parsePositiveInt(envKey string) int {
+	parsed, err := strconv.Atoi(os.Getenv(envKey))
+	if err != nil || parsed < 1 {
+		return 0
+	}
+	return parsed
 }
