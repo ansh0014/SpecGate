@@ -22,8 +22,7 @@ type InputGuardrailResult struct {
 	Violations       []types.Violation
 }
 
-// RunInputGuardrails executes Stage 1 fast fail-fast checks before code content/AST scanning:
-// active exception compilation, .specgate/** tamper detection, ALLOWED_DIRS, and FORBID_PATH.
+
 func RunInputGuardrails(contract types.ContextContract, diff ParsedDiff, now time.Time) (InputGuardrailResult, error) {
 	exceptions, err := compileActiveExceptions(contract.Exceptions, now)
 	if err != nil {
@@ -35,7 +34,7 @@ func RunInputGuardrails(contract types.ContextContract, diff ParsedDiff, now tim
 		Violations:       []types.Violation{},
 	}
 
-	// 1. Policy tamper check (.specgate/**)
+	
 	for _, file := range diff.Files {
 		if file == ".specgate" || strings.HasPrefix(file, ".specgate/") {
 			result.PolicyModified = true
@@ -50,7 +49,7 @@ func RunInputGuardrails(contract types.ContextContract, diff ParsedDiff, now tim
 		}
 	}
 
-	// 2. Path boundary guardrails (ALLOWED_DIRS, FORBID_PATH)
+	
 	for _, rule := range contract.Guardrails {
 		if err := validateRuleMetadata(rule); err != nil {
 			return InputGuardrailResult{}, err

@@ -34,6 +34,8 @@ func dispatch(ctx context.Context, args []string) int {
 		return commands.RunVerify(ctx, version, args[1:])
 	case "worktree":
 		return commands.RunWorktree(ctx, args[1:])
+	case "remember":
+		return commands.RunRemember(ctx, args[1:])
 	case "mcp":
 		return runMCP(ctx)
 	case "version":
@@ -75,6 +77,7 @@ Commands:
   verify     Deterministically verify git diff against .specgate/ rules
   mcp        Start local JSON-RPC 2.0 stdio MCP server (3 tools)
   worktree   Manage isolated agent worktrees (start | clean)
+  remember   Save or search local FTS5 engineering lessons (.specgate/local.db)
   version    Print CLI version
   help       Show this help message`)
 }

@@ -1,12 +1,8 @@
--- =============================================================================
--- SpecGate Core PostgreSQL Schema (001_postgres.sql)
--- Authoritative transactional tables: identity, webhooks, repos, spec graph,
--- contracts, conflicts, scorecards, audit attestations, outbox & idempotency.
--- =============================================================================
+
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- Shared BEFORE UPDATE trigger to keep updated_at current automatically.
+
 CREATE OR REPLACE FUNCTION set_updated_at()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -15,9 +11,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- -----------------------------------------------------------------------------
--- 1. Identity & Tenant Management
--- -----------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS orgs (
     id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     slug       TEXT NOT NULL UNIQUE,
@@ -56,9 +50,8 @@ CREATE TABLE IF NOT EXISTS tenant_quotas (
     updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- -----------------------------------------------------------------------------
--- 2. GitHub Webhooks & Repository Sync
--- -----------------------------------------------------------------------------
+
+
 CREATE TABLE IF NOT EXISTS webhook_deliveries (
     delivery_id TEXT PRIMARY KEY,
     event_name  TEXT NOT NULL,
@@ -92,9 +85,7 @@ CREATE TABLE IF NOT EXISTS sync_cursors (
     synced_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- -----------------------------------------------------------------------------
--- 3. Deterministic Spec Graph & Time-Bounded Policy Exceptions
--- -----------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS spec_nodes (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id     UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -144,9 +135,7 @@ CREATE INDEX IF NOT EXISTS idx_policy_exceptions_active
     ON policy_exceptions (tenant_id, repository_id, rule_id, expires_at)
     WHERE revoked_at IS NULL;
 
--- -----------------------------------------------------------------------------
--- 4. Context Contracts & Conflicts
--- -----------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS contracts (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id          UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -187,9 +176,7 @@ CREATE TABLE IF NOT EXISTS conflicts (
 CREATE INDEX IF NOT EXISTS idx_conflicts_repo_status
     ON conflicts (tenant_id, repository_id, status, created_at DESC);
 
--- -----------------------------------------------------------------------------
--- 5. Deterministic Verification Scorecards & Signed Attestations
--- -----------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS scorecards (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id         UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -256,9 +243,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 CREATE INDEX IF NOT EXISTS idx_audit_log_tenant_time ON audit_log (tenant_id, created_at DESC);
 
--- -----------------------------------------------------------------------------
--- 6. Transactional Outbox & Consumer Idempotency
--- -----------------------------------------------------------------------------
+
 CREATE TABLE IF NOT EXISTS outbox_events (
     event_id           UUID PRIMARY KEY,
     event_type         TEXT NOT NULL,
@@ -289,9 +274,6 @@ CREATE TABLE IF NOT EXISTS processed_events (
     PRIMARY KEY (consumer_group, event_id)
 );
 
--- -----------------------------------------------------------------------------
--- 7. Automatic updated_at Triggers
--- -----------------------------------------------------------------------------
 DROP TRIGGER IF EXISTS trg_orgs_updated_at ON orgs;
 CREATE TRIGGER trg_orgs_updated_at BEFORE UPDATE ON orgs FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 

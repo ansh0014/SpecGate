@@ -1,8 +1,4 @@
--- =============================================================================
--- SpecGate Hybrid Semantic Memory Schema (002_pgvector.sql)
--- Advisory-only pgvector embeddings for past bugs, ADRs, and engineering lessons.
--- Semantic matches never establish mandatory policy unless promoted by a human.
--- =============================================================================
+
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
