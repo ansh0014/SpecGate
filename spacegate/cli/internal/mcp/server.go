@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/specgate/specgate/cli/internal/git"
+	"github.com/specgate/specgate/cli/internal/localdb"
 	"github.com/specgate/specgate/cli/internal/policy"
 	"github.com/specgate/specgate/shared/go/engine"
 	"github.com/specgate/specgate/shared/go/types"
@@ -21,6 +22,8 @@ import (
 const (
 	mcpProtocolVersion = "2024-11-05"
 	maxScannerBytes    = 8 << 20
+	mcpMaxViolations   = 100
+	defaultLessonLimit = 5
 )
 
 type rpcRequest struct {
@@ -129,12 +132,24 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
 					},
 					{
 						"name":        "flag_context_conflict",
-						"description": "Record a discovered specification conflict into .specgate/conflicts.json.",
+						"description": "Record a discovered specification conflict into .specgate/conflicts.json and queue it for sync.",
 						"inputSchema": map[string]any{
 							"type":     "object",
 							"required": []string{"details"},
 							"properties": map[string]any{
 								"details": map[string]string{"type": "string", "description": "Description of the contradiction"},
+							},
+						},
+					},
+					{
+						"name":        "search_engineering_lessons",
+						"description": "Search local FTS5 advisory engineering lessons in .specgate/local.db.",
+						"inputSchema": map[string]any{
+							"type":     "object",
+							"required": []string{"query"},
+							"properties": map[string]any{
+								"query": map[string]string{"type": "string", "description": "Full-text search query"},
+								"limit": map[string]string{"type": "integer", "description": "Max lessons to return (default 5)"},
 							},
 						},
 					},
@@ -176,7 +191,15 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			BaseRef string `json:"baseRef"`
 		}
 		_ = json.Unmarshal(rawArgs, &args)
-		return policy.LoadFromRef(ctx, s.repoRoot, repoID, args.BaseRef)
+		contract, err := policy.LoadFromRef(ctx, s.repoRoot, repoID, args.BaseRef)
+		if err != nil {
+			return nil, err
+		}
+		if store, dbErr := localdb.Open(ctx, localdb.DefaultPath(s.repoRoot)); dbErr == nil {
+			_ = store.SaveContract(ctx, repoID, contract)
+			_ = store.Close()
+		}
+		return contract, nil
 
 	case "verify_diff_against_contract":
 		var args struct {
@@ -194,11 +217,12 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		if err != nil {
 			return nil, err
 		}
+		goFiles := loadGoFiles(s.repoRoot, parsedDiff.Files)
 		inputResult, err := engine.RunInputGuardrails(contract, parsedDiff, time.Now().UTC())
 		if err != nil {
 			return nil, err
 		}
-		violations, err := engine.RunOutputGuardrails(ctx, contract, parsedDiff, nil, inputResult, 100)
+		violations, err := engine.RunOutputGuardrails(ctx, contract, parsedDiff, goFiles, inputResult, mcpMaxViolations)
 		if err != nil {
 			return nil, err
 		}
@@ -216,7 +240,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		diffSum := sha256.Sum256([]byte(args.UnifiedDiff))
 		headSHA, _ := git.ResolveRef(ctx, s.repoRoot, "HEAD")
-		return types.Scorecard{
+		card := types.Scorecard{
 			RepositoryID: repoID, Verdict: verdict, Mode: "OFFLINE_CACHED",
 			PolicyRevision: contract.PolicyRevision, PolicyTreeHash: contract.PolicyTreeHash,
 			PolicyModified: inputResult.PolicyModified, ContractHash: contract.ContractHash,
@@ -224,7 +248,13 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			Engine: "cli-local", VerifierVersion: s.version, RulesEvaluated: len(contract.Guardrails),
 			CriticalFailures: critical, Warnings: warnings, Violations: violations,
 			ACEvidence: []types.ACEvidence{}, VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		}, nil
+		}
+		if store, dbErr := localdb.Open(ctx, localdb.DefaultPath(s.repoRoot)); dbErr == nil {
+			_ = store.SaveContract(ctx, repoID, contract)
+			_ = store.EnqueueSync(ctx, "scorecard", card)
+			_ = store.Close()
+		}
+		return card, nil
 
 	case "flag_context_conflict":
 		var args struct {
@@ -248,13 +278,52 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			CreatedAt:    time.Now().UTC().Format(time.RFC3339),
 		}
 		existing = append(existing, conflict)
-		encoded, _ := json.MarshalIndent(existing, "", "  ")
+		encoded, err := json.MarshalIndent(existing, "", "  ")
+		if err != nil {
+			return nil, err
+		}
 		if err := os.WriteFile(conflictPath, encoded, 0o644); err != nil {
 			return nil, err
 		}
+		if store, dbErr := localdb.Open(ctx, localdb.DefaultPath(s.repoRoot)); dbErr == nil {
+			_ = store.EnqueueSync(ctx, "conflict", conflict)
+			_ = store.Close()
+		}
 		return conflict, nil
+
+	case "search_engineering_lessons":
+		var args struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil || args.Query == "" {
+			return nil, fmt.Errorf("query is required")
+		}
+		if args.Limit < 1 {
+			args.Limit = defaultLessonLimit
+		}
+		store, err := localdb.Open(ctx, localdb.DefaultPath(s.repoRoot))
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = store.Close() }()
+		return store.SearchLessons(ctx, args.Query, args.Limit)
 
 	default:
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
+}
+
+func loadGoFiles(repoRoot string, files []string) map[string]string {
+	loaded := make(map[string]string)
+	for _, rel := range files {
+		if filepath.Ext(rel) != ".go" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
+		if err == nil {
+			loaded[rel] = string(data)
+		}
+	}
+	return loaded
 }

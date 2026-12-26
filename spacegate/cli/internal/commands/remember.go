@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -37,7 +36,7 @@ func RunRemember(ctx context.Context, args []string) int {
 		repoRoot = cwd
 	}
 
-	store, err := localdb.Open(ctx, filepath.Join(repoRoot, ".specgate", "local.db"))
+	store, err := localdb.Open(ctx, localdb.DefaultPath(repoRoot))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error opening localdb: %v\n", err)
 		return 3

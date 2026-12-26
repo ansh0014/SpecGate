@@ -33,6 +33,19 @@ type LocalLesson struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+type WorktreeTask struct {
+	BranchName   string `json:"branchName"`
+	WorktreePath string `json:"worktreePath"`
+	ContractHash string `json:"contractHash"`
+	AllowedDirs  string `json:"allowedDirs"`
+	CreatedAt    string `json:"createdAt"`
+}
+
+// DefaultPath returns the canonical local SQLite path inside a repository.
+func DefaultPath(repoRoot string) string {
+	return filepath.Join(repoRoot, ".specgate", "local.db")
+}
+
 type Store struct {
 	db *sql.DB
 }
@@ -70,6 +83,14 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 }
 
 func applyMigrations(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			name       TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		)`); err != nil {
+		return fmt.Errorf("create schema_migrations failed: %w", err)
+	}
+
 	entries, err := migrationFS.ReadDir("migrations")
 	if err != nil {
 		return err
@@ -83,12 +104,25 @@ func applyMigrations(ctx context.Context, db *sql.DB) error {
 	sort.Strings(names)
 
 	for _, name := range names {
+		var alreadyApplied int
+		err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE name = ?`, name).Scan(&alreadyApplied)
+		if err != nil {
+			return err
+		}
+		if alreadyApplied > 0 {
+			continue
+		}
+
 		sqlBytes, err := migrationFS.ReadFile("migrations/" + name)
 		if err != nil {
 			return err
 		}
 		if _, err := db.ExecContext(ctx, string(sqlBytes)); err != nil {
 			return fmt.Errorf("migration %s failed: %w", name, err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)`,
+			name, time.Now().UTC().Format(time.RFC3339)); err != nil {
+			return fmt.Errorf("record migration %s failed: %w", name, err)
 		}
 	}
 	return nil
@@ -213,6 +247,32 @@ func (s *Store) SaveWorktreeTask(ctx context.Context, branch, worktreePath, cont
 func (s *Store) DeleteWorktreeTask(ctx context.Context, branch string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM worktree_tasks WHERE branch_name = ?`, branch)
 	return err
+}
+
+func (s *Store) DeleteWorktreeTaskByPath(ctx context.Context, worktreePath string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM worktree_tasks WHERE worktree_path = ?`, worktreePath)
+	return err
+}
+
+func (s *Store) ListWorktreeTasks(ctx context.Context) ([]WorktreeTask, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT branch_name, worktree_path, contract_hash, allowed_dirs, created_at
+		FROM worktree_tasks
+		ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	tasks := []WorktreeTask{}
+	for rows.Next() {
+		var task WorktreeTask
+		if err := rows.Scan(&task.BranchName, &task.WorktreePath, &task.ContractHash, &task.AllowedDirs, &task.CreatedAt); err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, rows.Err()
 }
 
 func (s *Store) EnqueueSync(ctx context.Context, kind string, payload any) error {

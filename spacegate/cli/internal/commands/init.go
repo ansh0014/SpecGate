@@ -8,7 +8,13 @@ import (
 	"path/filepath"
 
 	"github.com/specgate/specgate/cli/internal/git"
+	"github.com/specgate/specgate/cli/internal/localdb"
 )
+
+const localGitignore = `local.db
+local.db-wal
+local.db-shm
+`
 
 const starterRules = `# SpecGate Repository Guardrails
 # Format: RULE_TYPE[CRITICAL|WARNING]: pattern
@@ -67,6 +73,27 @@ func RunInit(ctx context.Context, args []string) int {
 		}
 		fmt.Fprintf(os.Stdout, "Created %s\n", excPath)
 	}
+
+	ignorePath := filepath.Join(specDir, ".gitignore")
+	if _, err := os.Stat(ignorePath); os.IsNotExist(err) {
+		if err := os.WriteFile(ignorePath, []byte(localGitignore), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 3
+		}
+		fmt.Fprintf(os.Stdout, "Created %s\n", ignorePath)
+	}
+
+	dbPath := localdb.DefaultPath(root)
+	store, err := localdb.Open(ctx, dbPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error initializing localdb: %v\n", err)
+		return 3
+	}
+	if err := store.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "error closing localdb: %v\n", err)
+		return 3
+	}
+	fmt.Fprintf(os.Stdout, "Initialized %s\n", dbPath)
 
 	if *installHook {
 		hookPath := filepath.Join(root, ".git", "hooks", "pre-push")

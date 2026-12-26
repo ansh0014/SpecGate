@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/specgate/specgate/cli/internal/git"
+	"github.com/specgate/specgate/cli/internal/localdb"
 	"github.com/specgate/specgate/cli/internal/policy"
 	"github.com/specgate/specgate/shared/go/engine"
 	"github.com/specgate/specgate/shared/go/types"
@@ -51,7 +52,10 @@ func RunVerify(ctx context.Context, version string, args []string) int {
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(scorecard)
+		if err := enc.Encode(scorecard); err != nil {
+			fmt.Fprintf(os.Stderr, "error encoding scorecard: %v\n", err)
+			return 3
+		}
 	} else {
 		printHumanScorecard(scorecard)
 	}
@@ -107,7 +111,7 @@ func VerifyRepository(ctx context.Context, repoRoot, baseRef, version string) (t
 	}
 
 	diffHash := sha256.Sum256([]byte(rawDiff))
-	return types.Scorecard{
+	scorecard := types.Scorecard{
 		RepositoryID:     repoID,
 		Verdict:          verdict,
 		Mode:             "OFFLINE_CACHED",
@@ -126,7 +130,20 @@ func VerifyRepository(ctx context.Context, repoRoot, baseRef, version string) (t
 		Violations:       violations,
 		ACEvidence:       []types.ACEvidence{},
 		VerifiedAt:       time.Now().UTC().Format(time.RFC3339Nano),
-	}, nil
+	}
+
+	persistLocalVerification(ctx, repoRoot, repoID, contract, scorecard)
+	return scorecard, nil
+}
+
+func persistLocalVerification(ctx context.Context, repoRoot, repoID string, contract types.ContextContract, scorecard types.Scorecard) {
+	store, err := localdb.Open(ctx, localdb.DefaultPath(repoRoot))
+	if err != nil {
+		return
+	}
+	defer func() { _ = store.Close() }()
+	_ = store.SaveContract(ctx, repoID, contract)
+	_ = store.EnqueueSync(ctx, "scorecard", scorecard)
 }
 
 func loadTouchedGoFiles(repoRoot string, files []string) map[string]string {

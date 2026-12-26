@@ -73,10 +73,10 @@ Usage:
   specgate <command> [flags]
 
 Commands:
-  init       Initialize .specgate/ policy folder (use --hook for pre-push hook)
+  init       Initialize .specgate/ policy folder and local.db (use --hook for pre-push)
   verify     Deterministically verify git diff against .specgate/ rules
-  mcp        Start local JSON-RPC 2.0 stdio MCP server (3 tools)
-  worktree   Manage isolated agent worktrees (start | clean)
+  mcp        Start local JSON-RPC 2.0 stdio MCP server (4 tools)
+  worktree   Manage isolated agent worktrees (start | list | clean)
   remember   Save or search local FTS5 engineering lessons (.specgate/local.db)
   version    Print CLI version
   help       Show this help message`)
