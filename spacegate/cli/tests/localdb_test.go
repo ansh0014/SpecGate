@@ -46,7 +46,7 @@ func TestLocalDBMigrationsContractsFTS5AndSyncQueue(t *testing.T) {
 		ID:        "lesson-1",
 		AppliesTo: "services/api-gateway/**",
 		Title:     "Proxy rate limiting",
-		Content:   "Always use verified JWT tenant_id instead of raw RemoteAddr behind reverse proxy.",
+		Content:   "Always use verified JWT tenant_id instead of raw RemoteAddr or X-Tenant-Id behind reverse proxy.",
 	}
 	if err := store.AddLesson(ctx, lesson); err != nil {
 		t.Fatalf("AddLesson failed: %v", err)
@@ -55,6 +55,10 @@ func TestLocalDBMigrationsContractsFTS5AndSyncQueue(t *testing.T) {
 	matches, err := store.SearchLessons(ctx, "RemoteAddr", 5)
 	if err != nil || len(matches) != 1 || matches[0].ID != "lesson-1" {
 		t.Fatalf("FTS5 search failed: matches=%+v err=%v", matches, err)
+	}
+	hyphenMatches, err := store.SearchLessons(ctx, "X-Tenant-Id", 5)
+	if err != nil || len(hyphenMatches) != 1 || hyphenMatches[0].ID != "lesson-1" {
+		t.Fatalf("FTS5 hyphenated search failed: matches=%+v err=%v", hyphenMatches, err)
 	}
 
 	if err := store.SaveWorktreeTask(ctx, "agent/task-1", "/tmp/wt-1", contract.ContractHash, "services/verifier/**"); err != nil {

@@ -7,3 +7,8 @@ __pycache__/
 *.pyc
 *.exe
 .env
+.specgate/local.db
+.specgate/local.db-wal
+.specgate/local.db-shm
+spacegate/shared/go/gen/
+spacegate/shared/python/specgate_shared/gen/

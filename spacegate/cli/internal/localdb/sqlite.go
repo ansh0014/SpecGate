@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -209,12 +210,16 @@ func (s *Store) SearchLessons(ctx context.Context, query string, limit int) ([]L
 	if limit < 1 {
 		limit = defaultLimit
 	}
+	ftsQuery := formatFTSQuery(query)
+	if ftsQuery == "" {
+		return []LocalLesson{}, nil
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT l.lesson_id, l.applies_to, l.title, l.content, l.created_at
 		FROM local_lessons_fts f
 		JOIN local_lessons l ON l.lesson_id = f.lesson_id
 		WHERE local_lessons_fts MATCH ?
-		LIMIT ?`, query, limit)
+		LIMIT ?`, ftsQuery, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -229,6 +234,20 @@ func (s *Store) SearchLessons(ctx context.Context, query string, limit int) ([]L
 		results = append(results, item)
 	}
 	return results, rows.Err()
+}
+
+
+func formatFTSQuery(raw string) string {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return ""
+	}
+	quoted := make([]string, 0, len(fields))
+	for _, token := range fields {
+		escaped := strings.ReplaceAll(token, `"`, `""`)
+		quoted = append(quoted, `"`+escaped+`"`)
+	}
+	return strings.Join(quoted, " ")
 }
 
 func (s *Store) SaveWorktreeTask(ctx context.Context, branch, worktreePath, contractHash, allowedDirs string) error {
