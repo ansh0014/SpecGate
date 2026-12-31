@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	commonv1 "github.com/specgate/specgate/shared/go/gen/common/v1"
 )
 
 func sign(secret, ts string, body []byte) string {
@@ -55,7 +57,7 @@ func TestRateLimitSeparatesTenantsBehindProxy(t *testing.T) {
 	for i := 0; i < 120; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/verify", nil)
 		req.RemoteAddr = "10.0.0.2:12345"
-		req.Header.Set("X-Tenant-Id", "tenant-a")
+		req = req.WithContext(WithTenant(req.Context(), &commonv1.TenantContext{TenantId: "tenant-a"}))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -66,17 +68,17 @@ func TestRateLimitSeparatesTenantsBehindProxy(t *testing.T) {
 	// 121st request for tenant-a is rate limited
 	blocked := httptest.NewRequest(http.MethodPost, "/api/v1/verify", nil)
 	blocked.RemoteAddr = "10.0.0.2:12345"
-	blocked.Header.Set("X-Tenant-Id", "tenant-a")
+	blocked = blocked.WithContext(WithTenant(blocked.Context(), &commonv1.TenantContext{TenantId: "tenant-a"}))
 	blockedRec := httptest.NewRecorder()
 	h.ServeHTTP(blockedRec, blocked)
 	if blockedRec.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 for tenant-a, got %d", blockedRec.Code)
 	}
 
-	// tenant-b behind the same Traefik IP is still allowed
+	// tenant-b behind the same proxy IP is still allowed
 	other := httptest.NewRequest(http.MethodPost, "/api/v1/verify", nil)
 	other.RemoteAddr = "10.0.0.2:12345"
-	other.Header.Set("X-Tenant-Id", "tenant-b")
+	other = other.WithContext(WithTenant(other.Context(), &commonv1.TenantContext{TenantId: "tenant-b"}))
 	otherRec := httptest.NewRecorder()
 	h.ServeHTTP(otherRec, other)
 	if otherRec.Code != http.StatusOK {

@@ -7,10 +7,12 @@ import (
 )
 
 type Config struct {
-	Port        string
-	HMACSecret  string
-	VerifierURL string
-	CompilerURL string
+	Port             string
+	HMACSecret       string
+	VerifierURL      string
+	CompilerURL      string
+	VerifierGRPCAddr string
+	IdentityGRPCAddr string
 }
 
 func readEnvOrSecret(envKey, secretPath string) string {
@@ -25,9 +27,11 @@ func readEnvOrSecret(envKey, secretPath string) string {
 
 func Load() (Config, error) {
 	secret := readEnvOrSecret("SPECGATE_HMAC_SECRET", "/run/secrets/specgate_hmac_secret")
-	if secret == "" {
-		return Config{}, errors.New("SPECGATE_HMAC_SECRET is required")
+	identityGRPC := strings.TrimSpace(os.Getenv("IDENTITY_GRPC_ADDR"))
+	if secret == "" && identityGRPC == "" {
+		return Config{}, errors.New("either IDENTITY_GRPC_ADDR or SPECGATE_HMAC_SECRET is required")
 	}
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -40,5 +44,14 @@ func Load() (Config, error) {
 	if compiler == "" {
 		compiler = "http://localhost:8082"
 	}
-	return Config{Port: port, HMACSecret: secret, VerifierURL: verifier, CompilerURL: compiler}, nil
+	verifierGRPC := strings.TrimSpace(os.Getenv("VERIFIER_GRPC_ADDR"))
+
+	return Config{
+		Port:             port,
+		HMACSecret:       secret,
+		VerifierURL:      verifier,
+		CompilerURL:      compiler,
+		VerifierGRPCAddr: verifierGRPC,
+		IdentityGRPCAddr: identityGRPC,
+	}, nil
 }

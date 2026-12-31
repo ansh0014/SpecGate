@@ -20,8 +20,8 @@ type rateBucket struct {
 }
 
 func clientKey(r *http.Request) string {
-	if tenantID := strings.TrimSpace(r.Header.Get("X-Tenant-Id")); tenantID != "" {
-		return "tenant:" + tenantID
+	if tenant := TenantFromContext(r.Context()); tenant != nil && tenant.GetTenantId() != "" {
+		return "tenant:" + tenant.GetTenantId()
 	}
 	if forwardedFor := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwardedFor != "" {
 		firstIP := strings.TrimSpace(strings.Split(forwardedFor, ",")[0])

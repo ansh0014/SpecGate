@@ -236,7 +236,6 @@ func (s *Store) SearchLessons(ctx context.Context, query string, limit int) ([]L
 	return results, rows.Err()
 }
 
-
 func formatFTSQuery(raw string) string {
 	fields := strings.Fields(raw)
 	if len(fields) == 0 {

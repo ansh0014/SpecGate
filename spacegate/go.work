@@ -3,6 +3,7 @@ go 1.27.0
 use (
 	./cli
 	./services/api-gateway
+	./services/identity-tenant
 	./services/verifier
 	./shared/go
 )

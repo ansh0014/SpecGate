@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,7 +18,8 @@ import (
 )
 
 const (
-	defaultPort       = "8081"
+	defaultHTTPPort   = "8081"
+	defaultGRPCPort   = "9081"
 	dbConnectTimeout  = 10 * time.Second
 	readHeaderTimeout = 5 * time.Second
 	readTimeout       = 10 * time.Second
@@ -51,23 +53,34 @@ func main() {
 	queueSize := parsePositiveInt("VERIFIER_QUEUE_SIZE")
 	pool := verifier.NewPool(workerCount, queueSize)
 
-	port := os.Getenv("VERIFIER_PORT")
-	if port == "" {
-		port = defaultPort
-	}
+	httpPort := envOrDefault("VERIFIER_PORT", defaultHTTPPort)
+	grpcPort := envOrDefault("VERIFIER_GRPC_PORT", defaultGRPCPort)
 
 	httpServer := &http.Server{
-		Addr:              ":" + port,
+		Addr:              ":" + httpPort,
 		Handler:           server.NewHandler(pool, dbStore),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
 	}
 
+	grpcListener, err := net.Listen("tcp", ":"+grpcPort)
+	if err != nil {
+		log.Fatalf("grpc listen failed on :%s: %v", grpcPort, err)
+	}
+	grpcServer := server.NewGRPCServer(pool, dbStore)
+
 	go func() {
-		log.Printf("verifier listening on :%s", port)
+		log.Printf("verifier HTTP listening on :%s", httpPort)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("server failed: %v", err)
+			log.Printf("http server failed: %v", err)
+		}
+	}()
+
+	go func() {
+		log.Printf("verifier gRPC listening on :%s", grpcPort)
+		if err := grpcServer.Serve(grpcListener); err != nil {
+			log.Printf("grpc server failed: %v", err)
 		}
 	}()
 
@@ -80,7 +93,15 @@ func main() {
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		log.Printf("http shutdown failed: %v", err)
 	}
+	grpcServer.GracefulStop()
 	pool.Shutdown()
+}
+
+func envOrDefault(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func parsePositiveInt(envKey string) int {

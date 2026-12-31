@@ -22,7 +22,6 @@ type InputGuardrailResult struct {
 	Violations       []types.Violation
 }
 
-
 func RunInputGuardrails(contract types.ContextContract, diff ParsedDiff, now time.Time) (InputGuardrailResult, error) {
 	exceptions, err := compileActiveExceptions(contract.Exceptions, now)
 	if err != nil {
@@ -34,7 +33,6 @@ func RunInputGuardrails(contract types.ContextContract, diff ParsedDiff, now tim
 		Violations:       []types.Violation{},
 	}
 
-	
 	for _, file := range diff.Files {
 		if file == ".specgate" || strings.HasPrefix(file, ".specgate/") {
 			result.PolicyModified = true
@@ -49,7 +47,6 @@ func RunInputGuardrails(contract types.ContextContract, diff ParsedDiff, now tim
 		}
 	}
 
-	
 	for _, rule := range contract.Guardrails {
 		if err := validateRuleMetadata(rule); err != nil {
 			return InputGuardrailResult{}, err

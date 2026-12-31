@@ -66,6 +66,19 @@ func handleVerify(pool *verifier.Pool, dbStore *store.Store) http.HandlerFunc {
 			return
 		}
 
+		if request.Mode == "" || request.Mode == "AUTHORITATIVE" {
+			if err := dbStore.CheckPolicyRevision(r.Context(), request.TenantID, request.Contract.RepositoryID, request.Contract.PolicyRevision); err != nil {
+				var apiError types.APIError
+				if errors.As(err, &apiError) {
+					writeError(w, apiError)
+					return
+				}
+				log.Printf("policy revision check failed: %v", err)
+				writeError(w, types.APIError{Code: "UPSTREAM_UNAVAILABLE", Message: "policy revision check failed", Status: http.StatusServiceUnavailable})
+				return
+			}
+		}
+
 		scorecard, err := pool.Submit(r.Context(), request)
 		if err != nil {
 			var apiError types.APIError
