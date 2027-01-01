@@ -3,8 +3,10 @@ go 1.27.0
 use (
 	./cli
 	./services/api-gateway
+	./services/audit-attestation
 	./services/identity-tenant
 	./services/spec-graph
 	./services/verifier
+	./services/webhook-ingress
 	./shared/go
 )
