@@ -4,6 +4,7 @@ use (
 	./cli
 	./services/api-gateway
 	./services/identity-tenant
+	./services/spec-graph
 	./services/verifier
 	./shared/go
 )
